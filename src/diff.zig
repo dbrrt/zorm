@@ -1,0 +1,524 @@
+//! Migration diff engine — compares two snapshots and emits the SQL that
+//! migrates the database from `old` to `new`. This is zorm's own migration
+//! generator: no external tool, just snapshot-to-snapshot diffing.
+//!
+//! Covered automatically:
+//!   * created / dropped tables      -> CREATE TABLE / DROP TABLE
+//!   * added / dropped columns       -> ALTER TABLE ADD/DROP COLUMN
+//! Flagged for manual review:
+//!   * a column whose type, constraints, or foreign key changed. SQLite cannot
+//!     ALTER these in place; it needs the 12-step table rebuild, which is
+//!     unsafe to generate blindly. The diff emits a clearly-marked `-- WARNING`
+//!     so it surfaces in review rather than being silently dropped.
+
+const std = @import("std");
+const snapshot = @import("snapshot.zig");
+
+const Snapshot = snapshot.Snapshot;
+const TableSnap = snapshot.TableSnap;
+const ColumnSnap = snapshot.ColumnSnap;
+const IndexSnap = snapshot.IndexSnap;
+
+fn findTable(snap: Snapshot, name: []const u8) ?TableSnap {
+    for (snap.tables) |t| {
+        if (std.mem.eql(u8, t.name, name)) return t;
+    }
+    return null;
+}
+
+fn findColumn(table: TableSnap, name: []const u8) ?ColumnSnap {
+    for (table.columns) |c| {
+        if (std.mem.eql(u8, c.name, name)) return c;
+    }
+    return null;
+}
+
+fn referenceChanged(a: ?snapshot.RefSnap, b: ?snapshot.RefSnap) bool {
+    const left = a orelse return b != null;
+    const right = b orelse return true;
+    if (!std.mem.eql(u8, left.table, right.table)) return true;
+    if (!std.mem.eql(u8, left.column, right.column)) return true;
+    return !std.mem.eql(u8, left.on_delete, right.on_delete);
+}
+
+/// True if two columns differ in any way the diff engine can't ALTER directly.
+fn columnChanged(a: ColumnSnap, b: ColumnSnap) bool {
+    if (!std.mem.eql(u8, a.type, b.type)) return true;
+    if (a.not_null != b.not_null) return true;
+    if (a.primary_key != b.primary_key) return true;
+    if (a.auto_increment != b.auto_increment) return true;
+    if (a.unique != b.unique) return true;
+    const ad = a.default orelse "";
+    const bd = b.default orelse "";
+    if (!std.mem.eql(u8, ad, bd)) return true;
+    if (referenceChanged(a.references, b.references)) return true;
+    return false;
+}
+
+fn renderColumnSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, col: ColumnSnap) !void {
+    try buf.print(alloc, "\"{s}\" {s}", .{ col.name, col.type });
+    if (col.primary_key) {
+        try buf.appendSlice(alloc, " PRIMARY KEY");
+        if (col.auto_increment) try buf.appendSlice(alloc, " AUTOINCREMENT");
+    } else {
+        if (col.not_null) try buf.appendSlice(alloc, " NOT NULL");
+        if (col.unique) try buf.appendSlice(alloc, " UNIQUE");
+    }
+    if (col.default) |d| try buf.print(alloc, " DEFAULT {s}", .{d});
+    if (col.references) |fk| {
+        try buf.print(alloc, " REFERENCES \"{s}\"(\"{s}\")", .{ fk.table, fk.column });
+        if (!std.mem.eql(u8, fk.on_delete, "NO ACTION")) {
+            try buf.print(alloc, " ON DELETE {s}", .{fk.on_delete});
+        }
+    }
+}
+
+fn findIndex(snap: Snapshot, name: []const u8) ?IndexSnap {
+    for (snap.indexes) |x| {
+        if (std.mem.eql(u8, x.name, name)) return x;
+    }
+    return null;
+}
+
+/// True if two indexes with the same name differ in uniqueness or columns.
+/// Unlike columns, an index can be safely rebuilt in place (DROP + CREATE).
+fn indexChanged(a: IndexSnap, b: IndexSnap) bool {
+    if (a.unique != b.unique) return true;
+    if (a.columns.len != b.columns.len) return true;
+    for (a.columns, b.columns) |ac, bc| {
+        if (!std.mem.eql(u8, ac, bc)) return true;
+    }
+    return false;
+}
+
+fn createIndexSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, idx: IndexSnap) !void {
+    try buf.appendSlice(alloc, "CREATE ");
+    if (idx.unique) try buf.appendSlice(alloc, "UNIQUE ");
+    try buf.print(alloc, "INDEX \"{s}\" ON \"{s}\" (", .{ idx.name, idx.table });
+    for (idx.columns, 0..) |c, i| {
+        if (i > 0) try buf.appendSlice(alloc, ", ");
+        try buf.print(alloc, "\"{s}\"", .{c});
+    }
+    try buf.appendSlice(alloc, ");\n");
+}
+
+fn keysDiffer(a: []const []const u8, b: []const []const u8) bool {
+    if (a.len != b.len) return true;
+    for (a, b) |left, right| {
+        if (!std.mem.eql(u8, left, right)) return true;
+    }
+    return false;
+}
+
+/// The new name at the first position that differs. When the lists differ
+/// only by length, the first name of the longer list.
+fn changedKeyColumn(old_key: []const []const u8, new_key: []const []const u8) []const u8 {
+    const shared = @min(old_key.len, new_key.len);
+    for (0..shared) |i| {
+        if (!std.mem.eql(u8, old_key[i], new_key[i])) return new_key[i];
+    }
+    if (new_key.len > old_key.len) return new_key[0];
+    return old_key[0];
+}
+
+fn createTableSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, table: TableSnap) !void {
+    try buf.print(alloc, "CREATE TABLE \"{s}\" (\n", .{table.name});
+    for (table.columns, 0..) |col, i| {
+        try buf.appendSlice(alloc, "  ");
+        try renderColumnSnap(buf, alloc, col);
+        if (i + 1 < table.columns.len or table.primary_key.len > 0) try buf.appendSlice(alloc, ",");
+        try buf.append(alloc, '\n');
+    }
+    if (table.primary_key.len > 0) {
+        try buf.appendSlice(alloc, "  PRIMARY KEY (");
+        for (table.primary_key, 0..) |name, i| {
+            if (i > 0) try buf.appendSlice(alloc, ", ");
+            try buf.print(alloc, "\"{s}\"", .{name});
+        }
+        try buf.appendSlice(alloc, ")\n");
+    }
+    try buf.appendSlice(alloc, ");\n");
+}
+
+/// Generate the migration SQL from `old` to `new`. Returns an empty string
+/// when the snapshots are equivalent. Caller owns the result.
+pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot) ![]u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    errdefer buf.deinit(alloc);
+
+    // Dropped tables.
+    for (old.tables) |ot| {
+        if (findTable(new, ot.name) == null) {
+            try buf.print(alloc, "DROP TABLE \"{s}\";\n", .{ot.name});
+        }
+    }
+
+    for (new.tables) |nt| {
+        const maybe_old = findTable(old, nt.name);
+        if (maybe_old == null) {
+            // New table.
+            try createTableSnap(&buf, alloc, nt);
+            continue;
+        }
+        const ot = maybe_old.?;
+
+        if (keysDiffer(ot.primary_key, nt.primary_key)) {
+            try buf.print(
+                alloc,
+                "-- WARNING: column \"{s}\".\"{s}\" changed; SQLite needs a table rebuild — review manually.\n",
+                .{ nt.name, changedKeyColumn(ot.primary_key, nt.primary_key) },
+            );
+        }
+
+        // Added / changed columns.
+        for (nt.columns) |nc| {
+            const oc = findColumn(ot, nc.name);
+            if (oc == null) {
+                try buf.print(alloc, "ALTER TABLE \"{s}\" ADD COLUMN ", .{nt.name});
+                try renderColumnSnap(&buf, alloc, nc);
+                try buf.appendSlice(alloc, ";\n");
+            } else if (columnChanged(oc.?, nc)) {
+                try buf.print(
+                    alloc,
+                    "-- WARNING: column \"{s}\".\"{s}\" changed; SQLite needs a table rebuild — review manually.\n",
+                    .{ nt.name, nc.name },
+                );
+            }
+        }
+
+        // Dropped columns.
+        for (ot.columns) |oc| {
+            if (findColumn(nt, oc.name) == null) {
+                try buf.print(alloc, "ALTER TABLE \"{s}\" DROP COLUMN \"{s}\";\n", .{ nt.name, oc.name });
+            }
+        }
+    }
+
+    // Dropped or changed indexes (a change drops here, then recreates below).
+    for (old.indexes) |ox| {
+        const nx = findIndex(new, ox.name);
+        if (nx == null or indexChanged(ox, nx.?)) {
+            try buf.print(alloc, "DROP INDEX \"{s}\";\n", .{ox.name});
+        }
+    }
+
+    // New or changed indexes.
+    for (new.indexes) |nx| {
+        const ox = findIndex(old, nx.name);
+        if (ox == null or indexChanged(ox.?, nx)) {
+            try createIndexSnap(&buf, alloc, nx);
+        }
+    }
+
+    return buf.toOwnedSlice(alloc);
+}
+
+// ---- tests -----------------------------------------------------------------
+
+const c_id: ColumnSnap = .{
+    .name = "id",
+    .type = "INTEGER",
+    .not_null = true,
+    .primary_key = true,
+    .auto_increment = true,
+    .unique = false,
+};
+const c_email: ColumnSnap = .{
+    .name = "email",
+    .type = "TEXT",
+    .not_null = true,
+    .primary_key = false,
+    .auto_increment = false,
+    .unique = true,
+};
+
+test "create a new table from empty" {
+    const alloc = std.testing.allocator;
+    const new: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{ c_id, c_email } }} };
+    const sql = try generate(alloc, snapshot.empty, new);
+    defer alloc.free(sql);
+
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE \"users\" (\n" ++
+            "  \"id\" INTEGER PRIMARY KEY AUTOINCREMENT,\n" ++
+            "  \"email\" TEXT NOT NULL UNIQUE\n" ++
+            ");\n",
+        sql,
+    );
+}
+
+test "add and drop columns, drop table" {
+    const alloc = std.testing.allocator;
+    const c_name: ColumnSnap = .{
+        .name = "name",
+        .type = "TEXT",
+        .not_null = false,
+        .primary_key = false,
+        .auto_increment = false,
+        .unique = false,
+    };
+
+    const old: Snapshot = .{ .tables = &.{
+        .{ .name = "users", .columns = &.{ c_id, c_email } },
+        .{ .name = "legacy", .columns = &.{c_id} },
+    } };
+    const new: Snapshot = .{ .tables = &.{
+        .{ .name = "users", .columns = &.{ c_id, c_name } },
+    } };
+
+    const sql = try generate(alloc, old, new);
+    defer alloc.free(sql);
+
+    try std.testing.expectEqualStrings(
+        "DROP TABLE \"legacy\";\n" ++
+            "ALTER TABLE \"users\" ADD COLUMN \"name\" TEXT;\n" ++
+            "ALTER TABLE \"users\" DROP COLUMN \"email\";\n",
+        sql,
+    );
+}
+
+test "changed column is flagged, not silently altered" {
+    const alloc = std.testing.allocator;
+    const c_email_v2: ColumnSnap = .{
+        .name = "email",
+        .type = "TEXT",
+        .not_null = false, // was NOT NULL
+        .primary_key = false,
+        .auto_increment = false,
+        .unique = true,
+    };
+    const old: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{c_email} }} };
+    const new: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{c_email_v2} }} };
+
+    const sql = try generate(alloc, old, new);
+    defer alloc.free(sql);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "WARNING") != null);
+}
+
+test "create, drop and rebuild indexes" {
+    const alloc = std.testing.allocator;
+    const tbl: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+
+    const ix_email: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = false };
+    const ix_email_uq: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = true };
+    const ix_id: IndexSnap = .{ .name = "by_id", .table = "users", .columns = &.{"id"}, .unique = false };
+
+    // old has by_email(non-unique) + by_id; new makes by_email unique and drops by_id.
+    const old: Snapshot = .{ .tables = &.{tbl}, .indexes = &.{ ix_email, ix_id } };
+    const new: Snapshot = .{ .tables = &.{tbl}, .indexes = &.{ix_email_uq} };
+
+    const sql = try generate(alloc, old, new);
+    defer alloc.free(sql);
+
+    try std.testing.expectEqualStrings(
+        "DROP INDEX \"by_email\";\n" ++ // changed -> rebuilt
+            "DROP INDEX \"by_id\";\n" ++ // removed
+            "CREATE UNIQUE INDEX \"by_email\" ON \"users\" (\"email\");\n",
+        sql,
+    );
+}
+
+const completion_account: ColumnSnap = .{
+    .name = "account_id",
+    .type = "TEXT",
+    .not_null = true,
+    .primary_key = false,
+    .auto_increment = false,
+    .unique = false,
+    .references = .{ .table = "accounts", .column = "id", .on_delete = "CASCADE" },
+};
+const completion_key_col: ColumnSnap = .{
+    .name = "completion_key",
+    .type = "TEXT",
+    .not_null = true,
+    .primary_key = false,
+    .auto_increment = false,
+    .unique = false,
+};
+const completion_at: ColumnSnap = .{
+    .name = "completed_at",
+    .type = "INTEGER",
+    .not_null = true,
+    .primary_key = false,
+    .auto_increment = false,
+    .unique = false,
+    .default = "(unixepoch())",
+};
+
+test "new table with a composite key includes the constraint" {
+    const alloc = std.testing.allocator;
+    const created: TableSnap = .{
+        .name = "calendar_completions",
+        .columns = &.{ completion_account, completion_key_col, completion_at },
+        .primary_key = &.{ "account_id", "completion_key" },
+    };
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} });
+    defer alloc.free(sql);
+
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE \"calendar_completions\" (\n" ++
+            "  \"account_id\" TEXT NOT NULL REFERENCES \"accounts\"(\"id\") ON DELETE CASCADE,\n" ++
+            "  \"completion_key\" TEXT NOT NULL,\n" ++
+            "  \"completed_at\" INTEGER NOT NULL DEFAULT (unixepoch()),\n" ++
+            "  PRIMARY KEY (\"account_id\", \"completion_key\")\n" ++
+            ");\n",
+        sql,
+    );
+}
+
+test "changed composite key warns and does not rebuild" {
+    const alloc = std.testing.allocator;
+    const columns = &.{ completion_account, completion_key_col, completion_at };
+    const old: Snapshot = .{ .tables = &.{.{
+        .name = "calendar_completions",
+        .columns = columns,
+        .primary_key = &.{ "account_id", "completion_key" },
+    }} };
+    const new: Snapshot = .{ .tables = &.{.{
+        .name = "calendar_completions",
+        .columns = columns,
+        .primary_key = &.{ "account_id", "completed_at" },
+    }} };
+
+    const sql = try generate(alloc, old, new);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "-- WARNING: column \"calendar_completions\".\"completed_at\" changed; SQLite needs a table rebuild — review manually.\n",
+        sql,
+    );
+    try std.testing.expect(std.mem.indexOf(u8, sql, "ALTER") == null);
+    try std.testing.expect(std.mem.indexOf(u8, sql, "CREATE TABLE") == null);
+}
+
+test "a longer composite key names the first column of the longer list" {
+    const alloc = std.testing.allocator;
+    const columns = &.{ completion_account, completion_key_col, completion_at };
+    const old: Snapshot = .{ .tables = &.{.{
+        .name = "calendar_completions",
+        .columns = columns,
+        .primary_key = &.{ "account_id", "completion_key" },
+    }} };
+    const new: Snapshot = .{ .tables = &.{.{
+        .name = "calendar_completions",
+        .columns = columns,
+        .primary_key = &.{ "account_id", "completion_key", "completed_at" },
+    }} };
+
+    const sql = try generate(alloc, old, new);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "-- WARNING: column \"calendar_completions\".\"account_id\" changed; SQLite needs a table rebuild — review manually.\n",
+        sql,
+    );
+}
+
+test "identical snapshots produce no SQL" {
+    const alloc = std.testing.allocator;
+    const s: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{ c_id, c_email } }} };
+    const sql = try generate(alloc, s, s);
+    defer alloc.free(sql);
+    try std.testing.expectEqual(@as(usize, 0), sql.len);
+}
+
+const reference_warning =
+    "-- WARNING: column \"users\".\"email\" changed; SQLite needs a table rebuild — review manually.\n";
+
+fn emailReferencing(table: []const u8, column: []const u8, on_delete: []const u8) ColumnSnap {
+    var col = c_email;
+    col.references = .{ .table = table, .column = column, .on_delete = on_delete };
+    return col;
+}
+
+fn diffEmail(alloc: std.mem.Allocator, before: ColumnSnap, after: ColumnSnap) ![]u8 {
+    const old_cols = [_]ColumnSnap{before};
+    const new_cols = [_]ColumnSnap{after};
+    const old_tables = [_]TableSnap{.{ .name = "users", .columns = &old_cols }};
+    const new_tables = [_]TableSnap{.{ .name = "users", .columns = &new_cols }};
+    return generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables });
+}
+
+test "changed delete action warns and does not alter" {
+    const alloc = std.testing.allocator;
+    const sql = try diffEmail(
+        alloc,
+        emailReferencing("orgs", "id", "CASCADE"),
+        emailReferencing("orgs", "id", "SET NULL"),
+    );
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(reference_warning, sql);
+}
+
+test "changed reference target warns and does not alter" {
+    const alloc = std.testing.allocator;
+    const sql = try diffEmail(
+        alloc,
+        emailReferencing("orgs", "id", "CASCADE"),
+        emailReferencing("teams", "org_id", "CASCADE"),
+    );
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(reference_warning, sql);
+}
+
+test "gained or lost reference warns and does not alter" {
+    const alloc = std.testing.allocator;
+    const gained = try diffEmail(alloc, c_email, emailReferencing("orgs", "id", "CASCADE"));
+    defer alloc.free(gained);
+    try std.testing.expectEqualStrings(reference_warning, gained);
+
+    const lost = try diffEmail(alloc, emailReferencing("orgs", "id", "CASCADE"), c_email);
+    defer alloc.free(lost);
+    try std.testing.expectEqualStrings(reference_warning, lost);
+}
+
+test "identical reference produces no SQL" {
+    const alloc = std.testing.allocator;
+    const linked = emailReferencing("orgs", "id", "NO ACTION");
+    const sql = try diffEmail(alloc, linked, linked);
+    defer alloc.free(sql);
+    try std.testing.expectEqual(@as(usize, 0), sql.len);
+}
+
+test "added column keeps its reference" {
+    const alloc = std.testing.allocator;
+    const org_id: ColumnSnap = .{
+        .name = "org_id",
+        .type = "INTEGER",
+        .not_null = false,
+        .primary_key = false,
+        .auto_increment = false,
+        .unique = false,
+        .references = .{ .table = "orgs", .column = "id", .on_delete = "CASCADE" },
+    };
+    const old_cols = [_]ColumnSnap{c_id};
+    const new_cols = [_]ColumnSnap{ c_id, org_id };
+    const old_tables = [_]TableSnap{.{ .name = "users", .columns = &old_cols }};
+    const new_tables = [_]TableSnap{.{ .name = "users", .columns = &new_cols }};
+    const sql = try generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables });
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "ALTER TABLE \"users\" ADD COLUMN \"org_id\" INTEGER REFERENCES \"orgs\"(\"id\") ON DELETE CASCADE;\n",
+        sql,
+    );
+}
+
+test "required-mark change with the same reference warns once" {
+    const alloc = std.testing.allocator;
+    const old_col = emailReferencing("orgs", "id", "CASCADE");
+    var new_col = old_col;
+    new_col.not_null = false;
+    const sql = try diffEmail(alloc, old_col, new_col);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(reference_warning, sql);
+}
+
+test "dropping a referenced column stays a drop" {
+    const alloc = std.testing.allocator;
+    const linked = emailReferencing("orgs", "id", "CASCADE");
+    const old_cols = [_]ColumnSnap{ c_id, linked };
+    const new_cols = [_]ColumnSnap{c_id};
+    const old_tables = [_]TableSnap{.{ .name = "users", .columns = &old_cols }};
+    const new_tables = [_]TableSnap{.{ .name = "users", .columns = &new_cols }};
+    const sql = try generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables });
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings("ALTER TABLE \"users\" DROP COLUMN \"email\";\n", sql);
+}

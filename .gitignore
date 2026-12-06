@@ -1,0 +1,10 @@
+.zig-cache/
+zig-out/
+bench/js/node_modules/
+bench/py/.venv/
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/

@@ -1,0 +1,168 @@
+//! Migration runner. zorm is driver-agnostic: it talks to a database through
+//! the `Executor` vtable, which a real backend (Cloudflare D1, libsqlite, ...)
+//! implements. Applied migrations are tracked in a `__zorm_migrations` journal
+//! table so `apply` is idempotent — re-running skips what's already done.
+//!
+//! A migration is a `tag` (its stable identity, e.g. "0001_init") plus the SQL
+//! produced by `diff.generate`. The tag, not the SQL, decides whether a
+//! migration has run, so editing already-applied SQL never silently re-runs it.
+
+const std = @import("std");
+
+pub const journal_table = "__zorm_migrations";
+
+pub const create_journal_sql =
+    "CREATE TABLE IF NOT EXISTS \"" ++ journal_table ++ "\" (\n" ++
+    "  \"tag\" TEXT PRIMARY KEY,\n" ++
+    "  \"applied_at\" INTEGER NOT NULL\n" ++
+    ");";
+
+pub const Migration = struct {
+    tag: []const u8,
+    up_sql: []const u8,
+};
+
+/// Backend interface. `applied_at` is passed in (scripts have no clock) so the
+/// caller controls timestamps and runs stay reproducible.
+pub const Executor = struct {
+    ptr: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        /// Execute one or more SQL statements with no bound parameters.
+        exec: *const fn (ptr: *anyopaque, sql: []const u8) anyerror!void,
+        /// Has a migration with this tag already been recorded?
+        isApplied: *const fn (ptr: *anyopaque, tag: []const u8) anyerror!bool,
+        /// Record a migration tag as applied at `applied_at` (unix seconds).
+        markApplied: *const fn (ptr: *anyopaque, tag: []const u8, applied_at: i64) anyerror!void,
+    };
+
+    pub fn exec(self: Executor, sql: []const u8) !void {
+        return self.vtable.exec(self.ptr, sql);
+    }
+    pub fn isApplied(self: Executor, tag: []const u8) !bool {
+        return self.vtable.isApplied(self.ptr, tag);
+    }
+    pub fn markApplied(self: Executor, tag: []const u8, applied_at: i64) !void {
+        return self.vtable.markApplied(self.ptr, tag, applied_at);
+    }
+};
+
+pub const ApplyResult = struct {
+    applied: usize,
+    skipped: usize,
+};
+
+/// Apply every pending migration in order. Ensures the journal table exists,
+/// skips migrations already recorded, and records each one it runs.
+/// `now` is the unix-seconds timestamp recorded for newly applied migrations.
+pub fn apply(executor: Executor, migrations: []const Migration, now: i64) !ApplyResult {
+    try executor.exec(create_journal_sql);
+
+    var result: ApplyResult = .{ .applied = 0, .skipped = 0 };
+    for (migrations) |m| {
+        if (try executor.isApplied(m.tag)) {
+            result.skipped += 1;
+            continue;
+        }
+        if (m.up_sql.len > 0) try executor.exec(m.up_sql);
+        try executor.markApplied(m.tag, now);
+        result.applied += 1;
+    }
+    return result;
+}
+
+// ---- MemoryExecutor --------------------------------------------------------
+// A dependency-free Executor for tests and the demo. It records the SQL it was
+// asked to run and keeps the journal in memory. A production driver would send
+// `exec` to the database and implement isApplied/markApplied over the journal
+// table with real queries.
+
+pub const MemoryExecutor = struct {
+    alloc: std.mem.Allocator,
+    log: std.ArrayList([]const u8) = .empty,
+    applied: std.ArrayList([]const u8) = .empty,
+
+    pub fn init(alloc: std.mem.Allocator) MemoryExecutor {
+        return .{ .alloc = alloc };
+    }
+
+    pub fn deinit(self: *MemoryExecutor) void {
+        for (self.log.items) |s| self.alloc.free(s);
+        for (self.applied.items) |s| self.alloc.free(s);
+        self.log.deinit(self.alloc);
+        self.applied.deinit(self.alloc);
+    }
+
+    pub fn executor(self: *MemoryExecutor) Executor {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: Executor.VTable = .{
+        .exec = execImpl,
+        .isApplied = isAppliedImpl,
+        .markApplied = markAppliedImpl,
+    };
+
+    fn execImpl(ptr: *anyopaque, sql: []const u8) anyerror!void {
+        const self: *MemoryExecutor = @ptrCast(@alignCast(ptr));
+        try self.log.append(self.alloc, try self.alloc.dupe(u8, sql));
+    }
+
+    fn isAppliedImpl(ptr: *anyopaque, tag: []const u8) anyerror!bool {
+        const self: *MemoryExecutor = @ptrCast(@alignCast(ptr));
+        for (self.applied.items) |t| {
+            if (std.mem.eql(u8, t, tag)) return true;
+        }
+        return false;
+    }
+
+    fn markAppliedImpl(ptr: *anyopaque, tag: []const u8, applied_at: i64) anyerror!void {
+        _ = applied_at;
+        const self: *MemoryExecutor = @ptrCast(@alignCast(ptr));
+        try self.applied.append(self.alloc, try self.alloc.dupe(u8, tag));
+    }
+};
+
+// ---- tests -----------------------------------------------------------------
+
+test "apply runs pending migrations and is idempotent" {
+    const alloc = std.testing.allocator;
+    var mem = MemoryExecutor.init(alloc);
+    defer mem.deinit();
+
+    const migrations = [_]Migration{
+        .{ .tag = "0001_init", .up_sql = "CREATE TABLE \"users\" (\"id\" INTEGER PRIMARY KEY);" },
+        .{ .tag = "0002_add_email", .up_sql = "ALTER TABLE \"users\" ADD COLUMN \"email\" TEXT;" },
+    };
+
+    const first = try apply(mem.executor(), &migrations, 1000);
+    try std.testing.expectEqual(@as(usize, 2), first.applied);
+    try std.testing.expectEqual(@as(usize, 0), first.skipped);
+
+    // journal creation + 2 migration statements
+    try std.testing.expectEqual(@as(usize, 3), mem.log.items.len);
+    try std.testing.expectEqualStrings(create_journal_sql, mem.log.items[0]);
+
+    // Re-running applies nothing new.
+    const second = try apply(mem.executor(), &migrations, 2000);
+    try std.testing.expectEqual(@as(usize, 0), second.applied);
+    try std.testing.expectEqual(@as(usize, 2), second.skipped);
+}
+
+test "apply picks up a newly added migration" {
+    const alloc = std.testing.allocator;
+    var mem = MemoryExecutor.init(alloc);
+    defer mem.deinit();
+
+    const v1 = [_]Migration{.{ .tag = "0001_init", .up_sql = "CREATE TABLE \"a\" (\"id\" INTEGER);" }};
+    _ = try apply(mem.executor(), &v1, 1000);
+
+    const v2 = [_]Migration{
+        v1[0],
+        .{ .tag = "0002_next", .up_sql = "CREATE TABLE \"b\" (\"id\" INTEGER);" },
+    };
+    const r = try apply(mem.executor(), &v2, 2000);
+    try std.testing.expectEqual(@as(usize, 1), r.applied);
+    try std.testing.expectEqual(@as(usize, 1), r.skipped);
+}

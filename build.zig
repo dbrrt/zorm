@@ -1,0 +1,69 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const mod = b.addModule("zorm", .{
+        .root_source_file = b.path("src/zorm.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const tests = b.addTest(.{ .root_module = mod });
+    const run_tests = b.addRunArtifact(tests);
+    const test_step = b.step("test", "Run zorm unit tests");
+    test_step.dependOn(&run_tests.step);
+
+    const demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/demo.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    demo_mod.addImport("zorm", mod);
+    const demo = b.addExecutable(.{ .name = "zorm-demo", .root_module = demo_mod });
+    b.installArtifact(demo);
+    const run_demo = b.addRunArtifact(demo);
+    const demo_step = b.step("demo", "Run the zorm end-to-end demo");
+    demo_step.dependOn(&run_demo.step);
+
+    // Always release. A debug bench measures safety checks, not statement construction.
+    const bench_zorm = b.createModule(.{
+        .root_source_file = b.path("src/zorm.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("bench/render.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    bench_mod.addImport("zorm", bench_zorm);
+    const bench_exe = b.addExecutable(.{ .name = "zorm-bench", .root_module = bench_mod });
+    const run_bench = b.addRunArtifact(bench_exe);
+    const bench_step = b.step("bench", "Time statement construction (ReleaseFast)");
+    bench_step.dependOn(&run_bench.step);
+
+    const wasm_target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+    });
+    const wasm_mod = b.createModule(.{
+        .root_source_file = b.path("src/zorm.zig"),
+        .target = wasm_target,
+        .optimize = .ReleaseSmall,
+    });
+    const link_mod = b.createModule(.{
+        .root_source_file = b.path("src/link_check.zig"),
+        .target = wasm_target,
+        .optimize = .ReleaseSmall,
+    });
+    link_mod.addImport("zorm", wasm_mod);
+    const link_check = b.addExecutable(.{
+        .name = "zorm-link-check",
+        .root_module = link_mod,
+    });
+    link_check.entry = .disabled;
+    const check_wasm = b.step("check-wasm", "Compile a freestanding wasm32 object that imports zorm");
+    check_wasm.dependOn(&link_check.step);
+}
