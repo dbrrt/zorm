@@ -2,6 +2,10 @@
 zig-out/
 bench/js/node_modules/
 bench/py/.venv/
+bench/rs/target/
+bench/toolchains/
+bench/cpp/third_party/
+bench/cpp/sqlite_orm-bench
 .DS_Store
 Thumbs.db
 *.tmp

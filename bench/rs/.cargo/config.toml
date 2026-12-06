@@ -1,0 +1,4 @@
+[env]
+# libsqlite3-sys probes pkg-config unless this is set. The bench only links
+# the system SQLite and never opens a connection.
+LIBSQLITE3_SYS_USE_PKG_CONFIG = "0"

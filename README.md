@@ -140,18 +140,22 @@ zig build check-wasm
 
 | Target | filter | join | membership | insert |
 | --- | ---: | ---: | ---: | ---: |
-| **zorm** (Zig 0.16) | **192 ns** | **261 ns** | **143 ns** | **106 ns** |
-| TypeORM | 1,082 ns | 966 ns | 641 ns | 1,017 ns |
-| GORM | 1,391 ns | 1,860 ns | 1,355 ns | 3,868 ns |
-| Knex | 1,544 ns | 1,912 ns | 1,299 ns | 943 ns |
-| Kysely | 1,801 ns | 3,012 ns | 1,183 ns | 1,760 ns |
-| Squirrel | 2,388 ns | 2,325 ns | 1,811 ns | 1,505 ns |
-| Drizzle | 12,011 ns | 15,726 ns | 8,654 ns | 7,434 ns |
-| Peewee | 73,109 ns | 81,400 ns | 66,341 ns | 34,400 ns |
-| Django | 95,547 ns | 92,178 ns | 75,434 ns | 12,767 ns |
-| SQLAlchemy | 123,496 ns | 116,507 ns | 74,979 ns | 71,665 ns |
+| **zorm** (Zig 0.16) | **183 ns** | **233 ns** | **145 ns** | **97 ns** |
+| Diesel | 411 ns | 493 ns | 287 ns | 217 ns |
+| SeaQuery | 633 ns | 639 ns | 492 ns | 209 ns |
+| TypeORM | 1,043 ns | 913 ns | 620 ns | 989 ns |
+| SeaORM | 1,100 ns | 1,371 ns | 923 ns | 240 ns |
+| sqlite_orm | 1,227 ns | 1,543 ns | 714 ns | 576 ns |
+| GORM | 1,393 ns | 1,925 ns | 1,415 ns | 3,934 ns |
+| Knex | 1,453 ns | 1,852 ns | 1,195 ns | 948 ns |
+| Kysely | 1,810 ns | 2,962 ns | 1,179 ns | 1,255 ns |
+| Squirrel | 2,492 ns | 2,448 ns | 1,900 ns | 1,492 ns |
+| Drizzle | 11,847 ns | 16,298 ns | 8,790 ns | 5,714 ns |
+| Peewee | 71,027 ns | 79,580 ns | 65,310 ns | 32,960 ns |
+| Django | 91,958 ns | 89,483 ns | 72,182 ns | 12,770 ns |
+| SQLAlchemy | 117,238 ns | 112,472 ns | 73,584 ns | 66,730 ns |
 
-zorm frees every statement. The JavaScript and Python numbers include whatever garbage collection ran during the sample. TypeORM and GORM each open one in-memory SQLite database during setup. The timed calls do not execute the statement.
+zorm frees every statement. The Rust and C++ builds do too. The JavaScript and Python numbers include whatever garbage collection ran during the sample. TypeORM, GORM, and sqlite_orm each open one in-memory SQLite database during setup. The timed calls do not execute the statement.
 
 ## License
 
