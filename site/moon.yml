@@ -1,0 +1,41 @@
+$schema: "https://moonrepo.dev/schemas/project.json"
+
+language: javascript
+layer: application
+stack: frontend
+
+project:
+  title: zorm site
+  description: Documentation site for zorm.
+
+toolchains:
+  default:
+    - javascript
+    - node
+
+tasks:
+  dev:
+    description: Start the Astro dev server.
+    command: npm run dev
+    preset: server
+
+  build:
+    description: Build the static site.
+    command: npm run build
+    inputs:
+      - src/**/*
+      - public/**/*
+      - astro.config.mjs
+      - package.json
+      - package-lock.json
+    outputs:
+      - dist
+    options:
+      outputStyle: stream
+
+  preview:
+    description: Serve the built site.
+    command: npm run preview
+    preset: server
+    deps:
+      - build

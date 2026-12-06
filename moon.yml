@@ -1,0 +1,67 @@
+$schema: "https://moonrepo.dev/schemas/project.json"
+
+language: zig
+layer: library
+stack: systems
+
+project:
+  title: zorm
+  description: Declares tables, renders parameterized SQLite statements, and diffs snapshots into migration text.
+
+toolchains:
+  javascript: false
+  node: false
+
+fileGroups:
+  library:
+    - src/**/*
+    - examples/**/*
+    - build.zig
+    - build.zig.zon
+
+tasks:
+  test:
+    description: Host tests. Schema, queries, snapshots, diff, and apply.
+    command: zig build test
+    inputs:
+      - group://library
+    options:
+      outputStyle: stream
+
+  demo:
+    description: Print create and migration text, apply it, then skip the same tags.
+    command: zig build demo
+    inputs:
+      - group://library
+    options:
+      outputStyle: stream
+
+  check-wasm:
+    description: Compile a freestanding wasm32 object that imports this module.
+    command: zig build check-wasm
+    inputs:
+      - group://library
+    options:
+      outputStyle: stream
+
+  bench:
+    description: Time zorm statement construction. Always ReleaseFast.
+    command: zig build bench
+    inputs:
+      - group://library
+      - bench/render.zig
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream
+
+  compare:
+    description: Time the same four statements against the other frameworks.
+    command: ./bench/run.sh
+    inputs:
+      - group://library
+      - bench/**/*
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream

@@ -118,21 +118,23 @@ Schema: [`specs/001-schema-ddl/contracts/schema.md`](specs/001-schema-ddl/contra
 
 ## Build from source
 
-**Zig** 0.16.0, the `minimum_zig_version` in `build.zig.zon`.
+The checkout is a [moon](https://moonrepo.dev) workspace. **Zig** 0.16.0 is the `minimum_zig_version` in `build.zig.zon`. moon 2.6.8, Zig, and Node are pinned in `.prototools`.
 
 ```bash
-zig build test
-zig build demo
-zig build check-wasm
+moon run zorm:test
+moon run zorm:demo
+moon run zorm:check-wasm
 ```
 
-| Recipe | Description |
+| Task | What it runs |
 | --- | --- |
-| `zig build test` | Host tests. Schema, queries, snapshots, diff, and apply |
-| `zig build demo` | Print create and migration text, apply it, then skip the same tags |
-| `zig build check-wasm` | Compile a freestanding wasm32 object that imports this module. It does not run the tests |
-| `zig build bench` | Time zorm statement construction. Always ReleaseFast |
-| `./bench/run.sh` | Time the same four statements against the other frameworks in [`bench/README.md`](bench/README.md) |
+| `moon run zorm:test` | `zig build test`. Host tests for schema, queries, snapshots, diff, and apply |
+| `moon run zorm:demo` | `zig build demo`. Print create and migration text, apply it, then skip the same tags |
+| `moon run zorm:check-wasm` | `zig build check-wasm`. Compile a freestanding wasm32 object that imports this module. It does not run the tests |
+| `moon run zorm:bench` | `zig build bench`. Time zorm statement construction. Always ReleaseFast |
+| `moon run zorm:compare` | `./bench/run.sh`. Time the same four statements against the other frameworks in [`bench/README.md`](bench/README.md) |
+| `moon run site:build` | Build the documentation site |
+| `moon run site:dev` | Start the documentation site |
 
 ## Benchmarks
 

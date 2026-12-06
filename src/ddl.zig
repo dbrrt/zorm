@@ -236,6 +236,28 @@ test "composite key rejects autoincrement" {
     try std.testing.expectError(error.CompositeKeyConflict, createTableWithKey(alloc, keyed, key, false));
 }
 
+test "createTable renders real, blob, and a restrict reference" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey(),
+        price: Column = schema.real().notNull().default(.{ .real = 1.5 }),
+        payload: Column = schema.blob(),
+        owner: Column = schema.integer().references("users", "id").onDelete(.restrict),
+    });
+
+    const sql = try createTable(alloc, items, false);
+    defer alloc.free(sql);
+
+    const expected =
+        "CREATE TABLE \"items\" (\n" ++
+        "  \"id\" INTEGER PRIMARY KEY,\n" ++
+        "  \"price\" REAL NOT NULL DEFAULT 1.5,\n" ++
+        "  \"payload\" BLOB,\n" ++
+        "  \"owner\" INTEGER REFERENCES \"users\"(\"id\") ON DELETE RESTRICT\n" ++
+        ");";
+    try std.testing.expectEqualStrings(expected, sql);
+}
+
 test "text default is quoted and escaped" {
     const alloc = std.testing.allocator;
     var buf: std.ArrayList(u8) = .empty;

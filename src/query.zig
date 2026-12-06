@@ -1301,3 +1301,245 @@ test "two join equalities stay in caller order" {
         r.sql,
     );
 }
+
+test "select with no column list is a star" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\"", r.sql);
+    try std.testing.expectEqual(@as(usize, 0), r.params.len);
+}
+
+test "descending order appends DESC and a later column stays bare" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.orderBy(test_users.email, true).orderBy(test_users.age, false).toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" ORDER BY \"email\" DESC, \"age\"",
+        r.sql,
+    );
+}
+
+test "limit and offset are independent literals" {
+    const alloc = std.testing.allocator;
+    var limited = select(alloc, test_users);
+    defer limited.deinit();
+    var limit_sql = try limited.limit(5).toSql();
+    defer limit_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" LIMIT 5", limit_sql.sql);
+    try std.testing.expect(std.mem.indexOf(u8, limit_sql.sql, "OFFSET") == null);
+
+    var shifted = select(alloc, test_users);
+    defer shifted.deinit();
+    var offset_sql = try shifted.offset(3).toSql();
+    defer offset_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" OFFSET 3", offset_sql.sql);
+    try std.testing.expect(std.mem.indexOf(u8, offset_sql.sql, "LIMIT") == null);
+}
+
+test "comparisons bind real, blob, boolean, and null" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.where(and_(&.{
+        ne(test_users.age, .{ .real = 1.5 }),
+        lte(test_users.age, .{ .boolean = true }),
+        eq(test_users.name, .nul),
+        eq(test_users.email, .{ .blob = "secret-blob" }),
+    })).toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" WHERE (\"age\" <> ? AND \"age\" <= ? AND \"name\" = ? AND \"email\" = ?)",
+        r.sql,
+    );
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "1.5") == null);
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "true") == null);
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "secret-blob") == null);
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "NULL") == null);
+    try std.testing.expectEqual(@as(f64, 1.5), r.params[0].real);
+    try std.testing.expect(r.params[1].boolean);
+    try std.testing.expect(r.params[2] == .nul);
+    try std.testing.expectEqualStrings("secret-blob", r.params[3].blob);
+}
+
+test "empty insert and an empty row fail with NoValues" {
+    const alloc = std.testing.allocator;
+    var empty = insert(alloc, test_users);
+    defer empty.deinit();
+    try std.testing.expectError(error.NoValues, empty.toSql());
+
+    var blank = insert(alloc, test_users);
+    defer blank.deinit();
+    _ = blank.values(&.{});
+    try std.testing.expectError(error.NoValues, blank.toSql());
+}
+
+test "insert rejects a later row whose columns are in a different order" {
+    const alloc = std.testing.allocator;
+    var q = insert(alloc, test_users);
+    defer q.deinit();
+
+    _ = q.values(&.{
+        set(test_users.email, .{ .text = "a@b.co" }),
+        set(test_users.name, .{ .text = "Ada" }),
+    }).values(&.{
+        set(test_users.name, .{ .text = "Grace" }),
+        set(test_users.email, .{ .text = "g@h.co" }),
+    });
+    try std.testing.expectError(error.RowShapeMismatch, q.toSql());
+}
+
+test "returning lists every requested column" {
+    const alloc = std.testing.allocator;
+    var q = insert(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.values(&.{set(test_users.email, .{ .text = "a@b.co" })})
+        .returning(&.{ test_users.id, test_users.email })
+        .toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "INSERT INTO \"users\" (\"email\") VALUES (?) RETURNING \"id\", \"email\"",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 1), r.params.len);
+}
+
+test "update with no assignments fails, and no filter omits WHERE" {
+    const alloc = std.testing.allocator;
+    var bare = update(alloc, test_users);
+    defer bare.deinit();
+    try std.testing.expectError(error.NoValues, bare.toSql());
+
+    var q = update(alloc, test_users);
+    defer q.deinit();
+    var r = try q.set(&.{set(test_users.name, .{ .text = "Grace" })}).toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings("UPDATE \"users\" SET \"name\" = ?", r.sql);
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "WHERE") == null);
+    try std.testing.expectEqualStrings("Grace", r.params[0].text);
+}
+
+test "delete with no filter omits WHERE" {
+    const alloc = std.testing.allocator;
+    var q = delete(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings("DELETE FROM \"users\"", r.sql);
+    try std.testing.expectEqual(@as(usize, 0), r.params.len);
+}
+
+test "sum and min aggregates, and a second group column" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.aggregate(.sum, test_users.age, "total")
+        .aggregate(.min, test_users.age, null)
+        .groupBy(test_users.age)
+        .groupBy(test_users.name)
+        .toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "SELECT SUM(\"age\") AS \"total\", MIN(\"age\") FROM \"users\" GROUP BY \"age\", \"name\"",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 0), r.params.len);
+}
+
+test "a filter on a table that is not in the statement fails" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    _ = q.where(eq(meal_slots.plan_id, .{ .text = "w1" }));
+    try std.testing.expectError(error.ColumnNotInScope, q.toSql());
+}
+
+test "one-value exclusion stays NOT IN" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, listed);
+    defer q.deinit();
+
+    var r = try q.pick(&.{listed.id})
+        .where(notIn(listed.status, &.{.{ .text = "archived" }}))
+        .toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "SELECT \"id\" FROM \"users\" WHERE \"status\" NOT IN (?)",
+        r.sql,
+    );
+    try std.testing.expectEqualStrings("archived", r.params[0].text);
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "<>") == null);
+}
+
+test "an empty AND group renders 1 and an empty OR group renders 0" {
+    const alloc = std.testing.allocator;
+    var all = select(alloc, test_users);
+    defer all.deinit();
+    var all_sql = try all.where(and_(&.{})).toSql();
+    defer all_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE 1", all_sql.sql);
+
+    var any = select(alloc, test_users);
+    defer any.deinit();
+    var any_sql = try any.where(or_(&.{})).toSql();
+    defer any_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE 0", any_sql.sql);
+}
+
+test "a filter and order on the joined table stay qualified" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, meal_slots).join(week_plans, &.{.{ week_plans.id, meal_slots.plan_id }});
+    defer q.deinit();
+
+    var r = try q.where(eq(week_plans.id, .{ .text = "w1" }))
+        .orderBy(week_plans.id, true)
+        .toSql();
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"meal_slots\" INNER JOIN \"week_plans\" ON \"week_plans\".\"id\" = \"meal_slots\".\"plan_id\" WHERE \"week_plans\".\"id\" = ? ORDER BY \"week_plans\".\"id\" DESC",
+        r.sql,
+    );
+    try std.testing.expectEqualStrings("w1", r.params[0].text);
+    try std.testing.expect(std.mem.indexOf(u8, r.sql, "w1") == null);
+}
+
+test "writeDebug renders each bound value" {
+    const alloc = std.testing.allocator;
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(alloc);
+
+    const samples = [_]Value{
+        .nul,
+        .{ .int = 7 },
+        .{ .real = 1.5 },
+        .{ .text = "Ada" },
+        .{ .blob = "abcd" },
+        .{ .boolean = false },
+    };
+    for (samples, 0..) |sample, i| {
+        if (i > 0) try buf.append(alloc, ' ');
+        try sample.writeDebug(&buf, alloc);
+    }
+
+    try std.testing.expectEqualStrings("NULL 7 1.5 'Ada' <blob 4B> false", buf.items);
+}

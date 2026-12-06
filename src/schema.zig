@@ -266,6 +266,18 @@ test "index captures table and column names" {
     try std.testing.expectEqual(@as(usize, 2), composite.columns.len);
 }
 
+test "boolean columns are stored as integers" {
+    try std.testing.expectEqual(SqlType.integer, boolean().sql_type);
+}
+
+test "fromDdl maps the storage classes and treats an unknown keyword as integer" {
+    try std.testing.expectEqual(SqlType.real, SqlType.fromDdl("REAL"));
+    try std.testing.expectEqual(SqlType.text, SqlType.fromDdl("TEXT"));
+    try std.testing.expectEqual(SqlType.blob, SqlType.fromDdl("BLOB"));
+    try std.testing.expectEqual(SqlType.integer, SqlType.fromDdl("INTEGER"));
+    try std.testing.expectEqual(SqlType.integer, SqlType.fromDdl("NUMERIC"));
+}
+
 test "foreign key with on-delete action" {
     const posts = table("posts", struct {
         id: Column = integer().primaryKey(),

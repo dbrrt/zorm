@@ -1,0 +1,24 @@
+---
+import { isCurrent, url } from "../lib/url";
+
+interface Props {
+  current: "home" | "guide";
+}
+
+const { current } = Astro.props;
+const home = isCurrent(Astro.url.pathname);
+const guide = isCurrent(Astro.url.pathname, "guide/");
+---
+
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="mark" href={url()} aria-current={home ? "page" : undefined}>
+      <span class="badge" aria-hidden="true">?</span> zorm
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href={url("guide/")} aria-current={guide ? "page" : undefined}>Guide</a>
+      <a href={current === "home" ? "#benchmarks" : url("#benchmarks")}>Benchmarks</a>
+      <a href="https://github.com/dbrrt/zorm">GitHub</a>
+    </nav>
+  </div>
+</header>

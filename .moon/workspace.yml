@@ -1,0 +1,13 @@
+$schema: "https://moonrepo.dev/schemas/workspace.json"
+
+defaultProject: zorm
+versionConstraint: ">=2.6.8"
+
+projects:
+  zorm: "."
+  site: site
+
+vcs:
+  client: git
+  provider: github
+  defaultBranch: main
