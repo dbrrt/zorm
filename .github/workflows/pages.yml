@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - site/**
+      - apps/site/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -27,7 +27,7 @@ jobs:
       - name: Build and upload
         uses: withastro/action@v6
         with:
-          path: site
+          path: apps/site
           package-manager: npm
 
   deploy:

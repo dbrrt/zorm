@@ -1,0 +1,16 @@
+---
+import { databases } from "../lib/logos";
+---
+
+<ul class="databases">
+  {
+    databases.map((db) => (
+      <li>
+        <svg class="db-logo" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill={db.fill} d={db.path} />
+        </svg>
+        <span>{db.name}</span>
+      </li>
+    ))
+  }
+</ul>

@@ -1,0 +1,39 @@
+---
+import CodeBlock from "./CodeBlock.astro";
+
+interface Props {
+  step: string;
+  title: string;
+  line: string;
+  code: string;
+  copy: string;
+  codeLabel?: string;
+  out?: string;
+  outCopy?: string;
+  outLabel?: string;
+}
+
+const {
+  step,
+  title,
+  line,
+  code,
+  copy,
+  codeLabel = "Zig",
+  out,
+  outCopy,
+  outLabel = "SQL",
+} = Astro.props;
+---
+
+<article class="recipe">
+  <header>
+    <span class="step">{step}</span>
+    <h3>{title}</h3>
+    <p>{line}</p>
+  </header>
+  <div class:list={["recipe-code", { solo: !(out && outCopy) }]}>
+    <CodeBlock label={codeLabel} code={code} copy={copy} />
+    {out && outCopy && <CodeBlock label={outLabel} code={out} copy={outCopy} night />}
+  </div>
+</article>

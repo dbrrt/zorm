@@ -22,6 +22,7 @@ this repository is the reference.
 | 006 | `specs/006-table-joins` | 002 | `INNER JOIN` and `LEFT JOIN` on column equality. One-table statements stay unqualified. |
 | 007 | `specs/007-composite-key` | 001, 003 | A primary key of two or more columns. Single-column create text stays. A key change warns. |
 | 008 | `specs/008-reference-diff` | 003 | A foreign-key edit warns. No table rebuild. Create text stays. |
+| 009 | `specs/009-postgres-dialect` | 008 | Caller-named Postgres statement text. SQLite entry points stay. |
 
 002 and 003 can be implemented in either order after 001. 004 waits until all
 three are in this repository, so the switch drops a whole library rather than
@@ -43,15 +44,16 @@ Waves 005 through 008 are implemented. Their tasks are in
 `specs/007-composite-key/tasks.md`, and `specs/008-reference-diff/tasks.md`.
 Nothing further is scheduled. A new capability needs its own specification.
 
-`.specify/feature.json` points at `specs/008-reference-diff`.
+`.specify/feature.json` points at `specs/009-postgres-dialect`.
 
 ## Still unscheduled
 
-A second SQL dialect, a built-in SQLite or D1 driver, and automatic
-table-rebuild migrations. A driver would need a constitution amendment:
-the library does not own a connection. A rebuild stays out until a
-specification says the caller asked for that column. Query execution stays
-with the caller: this library returns statement text and bound values.
+A built-in SQLite, D1, or Postgres driver, and automatic table-rebuild
+migrations. A driver would need a constitution amendment: the library does
+not own a connection. A rebuild stays out until a specification says the
+caller asked for that column. Query execution stays with the caller: this
+library returns statement text and bound values. Postgres statement text is
+specified in wave 009 and is not implemented yet.
 
 Self-joins and aliases are not part of 006. They wait for their own
 specification.
@@ -68,3 +70,6 @@ it did against the in-tree ORM.
 `zig build test` and `zig build check-wasm` pass. A foreign-key change on an
 existing column warns and does not rebuild the table. An added column still
 renders its reference.
+
+`009-postgres-dialect` is specified and planned. It is not implemented. The
+caller names Postgres at the render call. Current entry points stay SQLite.

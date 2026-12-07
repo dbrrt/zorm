@@ -1,0 +1,81 @@
+---
+import CodeBlock from "./CodeBlock.astro";
+
+interface Note {
+  label: string;
+  rows: { idx: string; kind: string; text: string }[];
+}
+
+export interface Pane {
+  id: string;
+  label: string;
+  title: string;
+  line: string;
+  code: string;
+  copy: string;
+  codeLabel?: string;
+  out?: string;
+  outCopy?: string;
+  outLabel?: string;
+  note?: Note;
+}
+
+interface Props {
+  panes: Pane[];
+}
+
+const { panes } = Astro.props;
+---
+
+<div class="reveal">
+  <div class="concept-row" role="radiogroup" aria-label="Concepts">
+    {
+      panes.map((pane, index) => (
+        <label class="concept">
+          <input
+            type="radio"
+            name="stack"
+            id={`stack-${pane.id}`}
+            value={pane.id}
+            checked={index === 0}
+          />
+          <span>{pane.label}</span>
+        </label>
+      ))
+    }
+  </div>
+  <div class="reveal-card">
+    {
+      panes.map((pane) => (
+        <article class={`pane pane-${pane.id}`}>
+          <header>
+            <h3>{pane.title}</h3>
+            <p>{pane.line}</p>
+          </header>
+          <div class:list={["recipe-code", { solo: !(pane.out || pane.note) }]}>
+            <CodeBlock label={pane.codeLabel ?? "Zig"} code={pane.code} copy={pane.copy} />
+            {pane.out && pane.outCopy && (
+              <CodeBlock label={pane.outLabel ?? "SQL"} code={pane.out} copy={pane.outCopy} night />
+            )}
+            {pane.note && (
+              <div class="block night">
+                <div class="block-head">
+                  <p class="pane-label">{pane.note.label}</p>
+                </div>
+                <ol class="params">
+                  {pane.note.rows.map((row) => (
+                    <li>
+                      <span class="idx">{row.idx}</span>
+                      <span class="ty">{row.kind}</span>
+                      <span>{row.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        </article>
+      ))
+    }
+  </div>
+</div>

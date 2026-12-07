@@ -1,0 +1,28 @@
+$schema: "https://moonrepo.dev/schemas/project.json"
+
+language: bash
+layer: tool
+stack: systems
+
+project:
+  title: bench
+  description: Times the same four statements in zorm and the other frameworks.
+
+toolchains:
+  javascript: false
+  node: false
+
+tasks:
+  compare:
+    description: Time the same four statements against the other frameworks.
+    command: ./run.sh
+    inputs:
+      - "**/*"
+      - "/src/**/*"
+      - "/examples/**/*"
+      - "/build.zig"
+      - "/build.zig.zon"
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream

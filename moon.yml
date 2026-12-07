@@ -6,7 +6,7 @@ stack: systems
 
 project:
   title: zorm
-  description: Declares tables, renders parameterized SQLite statements, and diffs snapshots into migration text.
+  description: Declares tables, renders parameterized SQLite statements, and diffs snapshots into migration text. Stays at the workspace root so zig fetch resolves build.zig.zon.
 
 toolchains:
   javascript: false
@@ -50,17 +50,6 @@ tasks:
     inputs:
       - group://library
       - bench/render.zig
-    options:
-      cache: false
-      runInCI: false
-      outputStyle: stream
-
-  compare:
-    description: Time the same four statements against the other frameworks.
-    command: ./bench/run.sh
-    inputs:
-      - group://library
-      - bench/**/*
     options:
       cache: false
       runInCI: false

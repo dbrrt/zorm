@@ -7,11 +7,10 @@ import { url } from "../lib/url";
 interface Props {
   title: string;
   description: string;
-  current: "home" | "guide";
   mainClass?: string;
 }
 
-const { title, description, current, mainClass } = Astro.props;
+const { title, description, mainClass } = Astro.props;
 const favicon = url("mark.svg");
 ---
 
@@ -23,23 +22,22 @@ const favicon = url("mark.svg");
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={Astro.url} />
-    <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#141210" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href={favicon} type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Sora:wght@500;600&display=swap"
       rel="stylesheet"
     />
   </head>
   <body>
     <a class="skip" href="#content">Skip to content</a>
-    <Header current={current} />
+    <Header />
     <main id="content" class={mainClass}>
       <slot />
     </main>
-    <Footer current={current} />
+    <Footer />
     <script>
       document.querySelectorAll("[data-copy]").forEach((button) => {
         button.addEventListener("click", async () => {

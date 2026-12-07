@@ -1,9 +1,9 @@
 .zig-cache/
 zig-out/
 .moon/cache/
-site/node_modules/
-site/dist/
-site/.astro/
+apps/site/node_modules/
+apps/site/dist/
+apps/site/.astro/
 bench/js/node_modules/
 bench/py/.venv/
 bench/rs/target/

@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="site/public/logo.svg" alt="zorm" width="480">
+  <img src="apps/site/public/logo.svg" alt="zorm" width="480">
 </h1>
 
 <p align="center">
@@ -120,7 +120,7 @@ Schema: [`specs/001-schema-ddl/contracts/schema.md`](specs/001-schema-ddl/contra
 
 ## Build from source
 
-The checkout is a [moon](https://moonrepo.dev) workspace. **Zig** 0.16.0 is the `minimum_zig_version` in `build.zig.zon`. moon 2.6.8, Zig, and Node are pinned in `.prototools`.
+The checkout is a [moon](https://moonrepo.dev) workspace. The Zig package stays at the repository root so `zig fetch` resolves `build.zig.zon`. The site is `apps/site`. The comparison harness is the `bench` project. **Zig** 0.16.0 is the `minimum_zig_version` in `build.zig.zon`. moon 2.6.8, Zig, and Node are pinned in `.prototools`.
 
 ```bash
 moon run zorm:test
@@ -134,7 +134,7 @@ moon run zorm:check-wasm
 | `moon run zorm:demo` | `zig build demo`. Print create and migration text, apply it, then skip the same tags |
 | `moon run zorm:check-wasm` | `zig build check-wasm`. Compile a freestanding wasm32 object that imports this module. It does not run the tests |
 | `moon run zorm:bench` | `zig build bench`. Time zorm statement construction. Always ReleaseFast |
-| `moon run zorm:compare` | `./bench/run.sh`. Time the same four statements against the other frameworks in [`bench/README.md`](bench/README.md) |
+| `moon run bench:compare` | `./bench/run.sh`. Time the same four statements against the other frameworks in [`bench/README.md`](bench/README.md) |
 | `moon run site:build` | Build the documentation site |
 | `moon run site:dev` | Start the documentation site |
 

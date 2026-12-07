@@ -1,0 +1,255 @@
+---
+import CodeBlock from "../components/CodeBlock.astro";
+import Databases from "../components/Databases.astro";
+import Reveal from "../components/Reveal.astro";
+import Base from "../layouts/Base.astro";
+import { markLines } from "../lib/highlight";
+import { logos, type Logo } from "../lib/logos";
+import {
+  createUsers,
+  createUsersCopy,
+  declaration,
+  declarationCopy,
+  fetchCommand,
+  imports,
+  importsCopy,
+  joinQuery,
+  joinQueryCopy,
+  joinSql,
+  joinSqlCopy,
+  migration,
+  migrationCopy,
+  renderedSelect,
+  renderedSelectCopy,
+  selectEmail,
+  selectEmailCopy,
+  selectEmailSql,
+  selectEmailSqlCopy,
+} from "../lib/samples";
+import { url } from "../lib/url";
+
+const benches: { name: string; logo: Logo; language: string; times: [string, string, string, string] }[] = [
+  { name: "zorm (Zig 0.16)", logo: "zig", language: "Zig", times: ["183 ns", "233 ns", "145 ns", "97 ns"] },
+  { name: "Diesel", logo: "rust", language: "Rust", times: ["411 ns", "493 ns", "287 ns", "217 ns"] },
+  { name: "SeaQuery", logo: "rust", language: "Rust", times: ["633 ns", "639 ns", "492 ns", "209 ns"] },
+  { name: "TypeORM", logo: "typescript", language: "TypeScript", times: ["1,043 ns", "913 ns", "620 ns", "989 ns"] },
+  { name: "SeaORM", logo: "rust", language: "Rust", times: ["1,100 ns", "1,371 ns", "923 ns", "240 ns"] },
+  { name: "sqlite_orm", logo: "cplusplus", language: "C++", times: ["1,227 ns", "1,543 ns", "714 ns", "576 ns"] },
+  { name: "GORM", logo: "go", language: "Go", times: ["1,393 ns", "1,925 ns", "1,415 ns", "3,934 ns"] },
+  { name: "Knex", logo: "javascript", language: "JavaScript", times: ["1,453 ns", "1,852 ns", "1,195 ns", "948 ns"] },
+  { name: "Kysely", logo: "typescript", language: "TypeScript", times: ["1,810 ns", "2,962 ns", "1,179 ns", "1,255 ns"] },
+  { name: "Squirrel", logo: "go", language: "Go", times: ["2,492 ns", "2,448 ns", "1,900 ns", "1,492 ns"] },
+  { name: "Drizzle", logo: "typescript", language: "TypeScript", times: ["11,847 ns", "16,298 ns", "8,790 ns", "5,714 ns"] },
+  { name: "Peewee", logo: "python", language: "Python", times: ["71,027 ns", "79,580 ns", "65,310 ns", "32,960 ns"] },
+  { name: "Django", logo: "python", language: "Python", times: ["91,958 ns", "89,483 ns", "72,182 ns", "12,770 ns"] },
+  { name: "SQLAlchemy", logo: "python", language: "Python", times: ["117,238 ns", "112,472 ns", "73,584 ns", "66,730 ns"] },
+];
+
+function parseNs(value: string): number {
+  return Number(value.replace(/[^\d]/g, ""));
+}
+
+const fastest = Math.min(...benches.map((row) => parseNs(row.times[0])));
+
+function barWidth(value: string): string {
+  return `${Math.max(3, Math.round((fastest / parseNs(value)) * 100))}%`;
+}
+
+const fetchUrl = fetchCommand.replace(/^zig fetch --save\s+/, "");
+
+const panes = [
+  {
+    id: "declare",
+    label: "Declare",
+    title: "Declared tables",
+    line: "A table is a struct. createTable returns the statement.",
+    code: markLines(imports, [4, 5, 6, 7, 8, 9, 11]),
+    copy: importsCopy,
+    out: markLines(createUsers, [1, 2, 3, 4]),
+    outCopy: createUsersCopy,
+  },
+  {
+    id: "bind",
+    label: "Bind",
+    title: "Bound parameters",
+    line: "Caller values come back in params.",
+    code: markLines(selectEmail, [3]),
+    copy: selectEmailCopy,
+    out: markLines(selectEmailSql, [0]),
+    outCopy: selectEmailSqlCopy,
+  },
+  {
+    id: "join",
+    label: "Join",
+    title: "Qualified join",
+    line: "join pairs columns. pick chooses what the SELECT returns.",
+    code: markLines(joinQuery, [1, 4]),
+    copy: joinQueryCopy,
+    out: markLines(joinSql, [0, 2, 3]),
+    outCopy: joinSqlCopy,
+  },
+  {
+    id: "migrate",
+    label: "Migrate",
+    title: "Apply each tag once",
+    line: "Diff two snapshots, then run each tag through an executor you pass in.",
+    code: markLines(migration, [0, 1, 5, 7]),
+    copy: migrationCopy,
+    note: {
+      label: "each tag",
+      rows: [
+        { idx: "1", kind: "run", text: "0001_init" },
+        { idx: "2", kind: "skip", text: "the same tag again" },
+      ],
+    },
+  },
+];
+
+const calls = [
+  ["guide/#declare", "createTable"],
+  ["guide/#query", "select"],
+  ["guide/#join", "join"],
+  ["guide/#migrate", "generateMigration"],
+  ["guide/#migrate", "applyMigrations"],
+] as const;
+---
+
+<Base
+  title="zorm — SQLite and D1 statements for Zig"
+  description="Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables."
+>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <h1>One declaration. Every statement checked.</h1>
+        <p class="lede">
+          Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables.
+        </p>
+        <div class="actions">
+          <a class="button" href="https://github.com/dbrrt/zorm">View on GitHub</a>
+          <a class="button button-quiet" href={url("guide/")}>Read the guide</a>
+        </div>
+        <Databases />
+        <p class="support"><a href="#benchmarks">Compare construction cost</a></p>
+      </div>
+      <figure class="proof">
+        <CodeBlock label="Declaration" copy={declarationCopy} code={declaration} />
+        <div class="pane night">
+          <CodeBlock label="SQL" copy={renderedSelectCopy} code={renderedSelect} night />
+          <p class="pane-label">params</p>
+          <ol class="params">
+            <li><span class="idx">1</span><span class="ty">text</span><span>a@b.co</span></li>
+          </ol>
+        </div>
+      </figure>
+    </div>
+    <div class="wrap">
+      <div class="terminal" id="install">
+        <span class="term-label">Shell</span>
+        <code><span class="kw">zig</span> <span class="fn">fetch</span> <span class="fl">--save</span> <span class="st">{fetchUrl}</span></code>
+        <button class="copy" type="button" data-copy={fetchCommand}>Copy</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="recipes">
+    <div class="wrap">
+      <h2>Checked against the tables you declared.</h2>
+      <p class="section-lead">Pick a concept. The lines that carry it light up.</p>
+      <Reveal panes={panes} />
+      <div class="more">
+        <p class="kicker">In the guide</p>
+        <nav class="calls" aria-label="Guide">
+          {calls.map(([href, label]) => <a href={url(href)}>{label}</a>)}
+        </nav>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="benchmarks">
+    <div class="wrap">
+      <h2>Nanoseconds to build a statement.</h2>
+      <p class="section-lead">One local run. The bar is the filter, scaled to zorm.</p>
+      <svg class="logo-sprite" aria-hidden="true">
+        {
+          Object.entries(logos).map(([name, path]) => (
+            <symbol id={`logo-${name}`} viewBox="0 0 24 24">
+              <path d={path} />
+            </symbol>
+          ))
+        }
+      </svg>
+      <div class="table-scroll">
+        <table class="bench">
+          <caption class="sr-only">
+            Nanoseconds to build one statement. The filter bar is longer when the build is faster, scaled so zorm fills the track.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Target</th>
+              <th class="num-col" scope="col">filter</th>
+              <th class="num-col" scope="col">join</th>
+              <th class="num-col" scope="col">membership</th>
+              <th class="num-col" scope="col">insert</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              benches.map(({ name, logo, language, times }, index) => (
+                <tr class={index === 0 ? "ours" : undefined}>
+                  <th scope="row">
+                    <span class="target">
+                      <svg class="tech-logo" viewBox="0 0 24 24" aria-hidden="true">
+                        <title>{language}</title>
+                        <use href={`#logo-${logo}`} fill="currentColor" />
+                      </svg>
+                      {name}
+                    </span>
+                  </th>
+                  <td class="num-col">
+                    <span class="filter">
+                      <span class="track" aria-hidden="true"><i style={`width: ${barWidth(times[0])}`} /></span>
+                      <span class="time">{times[0]}</span>
+                    </span>
+                  </td>
+                  {times.slice(1).map((value) => (
+                    <td class="num-col"><span class="time">{value}</span></td>
+                  ))}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        One local run: 1,000 warmup iterations, then five samples of 5,000. Building the statement, not running it.
+        JavaScript and Python times include garbage collection.
+        <a href="https://github.com/dbrrt/zorm/blob/main/bench/README.md">Method</a>.
+      </p>
+    </div>
+  </section>
+
+  <section class="section" id="contract">
+    <div class="wrap">
+      <h2>zorm writes the statement. You run it.</h2>
+      <ul class="facts">
+        <li>
+          <strong class="mono">toSql</strong>
+          <span>Returns the statement text and the bound values. The caller runs them.</span>
+        </li>
+        <li>
+          <strong>Parameters</strong>
+          <span>A caller value stays a <span class="mono">?</span> in the statement.</span>
+        </li>
+        <li>
+          <strong>SQLite and D1</strong>
+          <span>Booleans are <span class="mono">INTEGER</span>. Identifiers are quoted. Host and wasm32.</span>
+        </li>
+        <li>
+          <strong class="mono">-- WARNING</strong>
+          <span>A column, key, or foreign-key change SQLite cannot do in place becomes this comment.</span>
+        </li>
+      </ul>
+    </div>
+  </section>
+</Base>

@@ -3,9 +3,17 @@ $schema: "https://moonrepo.dev/schemas/workspace.json"
 defaultProject: zorm
 versionConstraint: ">=2.6.8"
 
+# The Zig package is the workspace root so `zig fetch` resolves build.zig.zon.
+# Applications and tools live in their own projects.
 projects:
-  zorm: "."
-  site: site
+  globs:
+    - "apps/*/moon.yml"
+    - "bench/moon.yml"
+  sources:
+    zorm: "."
+
+constraints:
+  enforceLayerRelationships: true
 
 vcs:
   client: git
