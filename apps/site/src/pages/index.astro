@@ -121,7 +121,7 @@ const calls = [
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <h1>One declaration. Every statement checked.</h1>
+        <h1>One declaration.<br class="h1-break"> Every statement checked.</h1>
         <p class="lede">
           Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables.
         </p>
@@ -129,13 +129,19 @@ const calls = [
           <a class="button" href="https://github.com/dbrrt/zorm">View on GitHub</a>
           <a class="button button-quiet" href={url("guide/")}>Read the guide</a>
         </div>
-        <Databases />
+        <Databases pick />
         <p class="support"><a href="#benchmarks">Compare construction cost</a></p>
       </div>
       <figure class="proof">
         <CodeBlock label="Declaration" copy={declarationCopy} code={declaration} />
         <div class="pane night">
-          <CodeBlock label="SQL" copy={renderedSelectCopy} code={renderedSelect} night />
+          <CodeBlock copy={renderedSelectCopy} code={renderedSelect} night>
+            <p class="pane-label target-name" slot="label">
+              <span class="for-sqlite">SQLite</span>
+              <span class="for-d1">Cloudflare D1</span>
+              <span class="for-postgres">PostgreSQL</span>
+            </p>
+          </CodeBlock>
           <p class="pane-label">params</p>
           <ol class="params">
             <li><span class="idx">1</span><span class="ty">text</span><span>a@b.co</span></li>

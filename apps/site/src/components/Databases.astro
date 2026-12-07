@@ -1,16 +1,49 @@
 ---
 import { databases } from "../lib/logos";
+
+interface Props {
+  pick?: boolean;
+}
+
+const { pick = false } = Astro.props;
 ---
 
-<ul class="databases">
+<div class="target-field">
   {
-    databases.map((db) => (
-      <li>
-        <svg class="db-logo" viewBox="0 0 24 24" aria-hidden="true">
-          <path fill={db.fill} d={db.path} />
-        </svg>
-        <span>{db.name}</span>
-      </li>
-    ))
+    pick && (
+      <p class="target-intro" id="target-intro">
+        SQLite and Cloudflare D1 run this statement.
+      </p>
+    )
   }
-</ul>
+  <ul class="databases" role={pick ? "radiogroup" : undefined} aria-label={pick ? "Database target" : undefined}>
+    {
+      databases.map((db) => (
+        <li>
+          {pick ? (
+            <label class="db-pick">
+              <input
+                type="radio"
+                name="target"
+                id={`target-${db.id}`}
+                value={db.id}
+                checked={db.id === "sqlite"}
+              />
+              <svg class="db-logo" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill={db.fill} d={db.path} />
+              </svg>
+              <span>{db.name}</span>
+            </label>
+          ) : (
+            <>
+              <svg class="db-logo" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill={db.fill} d={db.path} />
+              </svg>
+              <span>{db.name}</span>
+            </>
+          )}
+        </li>
+      ))
+    }
+  </ul>
+</div>

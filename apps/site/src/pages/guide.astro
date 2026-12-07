@@ -31,6 +31,7 @@ import {
 } from "../lib/samples";
 
 const sections = [
+  ["target", "Target"],
   ["install", "Install"],
   ["declare", "Declare"],
   ["query", "Query"],
@@ -74,6 +75,11 @@ const contracts = [
     <h1>From a declaration to a statement.</h1>
     <p class="lede">Zig 0.16.0.</p>
     <Databases />
+
+    <h2 id="target">Target</h2>
+    <p>
+      SQLite and Cloudflare D1 run the statement from <span class="mono">toSql</span>. The bound value stays in <span class="mono">params</span>.
+    </p>
 
     <h2 id="install">Install</h2>
     <CodeBlock label="Shell" copy={fetchCommand} code={fetchCommandHtml} />

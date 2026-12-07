@@ -14,6 +14,7 @@ const { label, copy, code, night = false } = Astro.props;
     (label || copy) && (
       <div class="block-head">
         {label && <p class="pane-label">{label}</p>}
+        <slot name="label" />
         {copy && (
           <button class="copy" type="button" data-copy={copy}>
             Copy
