@@ -1707,3 +1707,11 @@ html[data-theme="dark"] .facts .fact-icon {
   text-decoration: none;
 }
 .fact-link:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+/* Breadcrumbs */
+.crumbs { margin: 0 0 1rem; font-size: 0.85rem; color: var(--muted); }
+.crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+.crumbs li + li::before { content: "/"; margin-right: 0.4rem; color: var(--line-strong); }
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover { color: var(--teal); }
+.crumbs [aria-current] { color: var(--ink-soft); font-weight: 600; }

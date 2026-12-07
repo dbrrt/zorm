@@ -3,6 +3,7 @@ import CodeBlock from "../components/CodeBlock.astro";
 import DialectSwitch from "../components/DialectSwitch.astro";
 import DialectCode from "../components/DialectCode.astro";
 import ForDialect from "../components/ForDialect.astro";
+import Breadcrumbs from "../components/Breadcrumbs.astro";
 import Base from "../layouts/Base.astro";
 import {
   buildZig,
@@ -98,6 +99,7 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
   </nav>
 
   <article class="prose">
+    <Breadcrumbs page="Guide" initial="Dialect" />
     <h1 class="sr-only">Guide</h1>
 
     <h2 id="dialect">Dialect</h2>
@@ -208,6 +210,8 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     const top = group?.querySelector(".rail-top")?.textContent ?? "";
     const label = document.querySelector("[data-rail-current]");
     if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${link.textContent}`;
+    const crumb = document.querySelector("[data-crumb-current]");
+    if (crumb) crumb.textContent = link.textContent;
     document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
   };
   const update = () => {

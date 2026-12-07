@@ -1,5 +1,8 @@
 <h1 align="center">
-  <img src="apps/site/public/logo.png" alt="zorm" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/logo-dark.png">
+    <img src="apps/site/public/logo.png" alt="zorm" width="480">
+  </picture>
 </h1>
 
 <p align="center">
