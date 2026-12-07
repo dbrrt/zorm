@@ -105,16 +105,17 @@ a:hover { color: var(--amber); }
 
 .mark:hover { color: var(--ink); }
 
-.badge {
-  display: inline-grid;
-  place-items: center;
-  width: 1.35rem;
-  height: 1.35rem;
-  background: var(--ink);
-  color: var(--paper);
-  font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
-  font-size: 0.85rem;
-  line-height: 1;
+.brand-mark {
+  display: block;
+  height: 1.9rem;
+  width: auto;
+}
+
+.lockup {
+  display: block;
+  width: min(28rem, calc(100vw - 3.5rem));
+  height: auto;
+  margin: 0 0 1.5rem;
 }
 
 .nav {
@@ -558,7 +559,9 @@ tr.ours { background: var(--ours); }
 
 @media (max-width: 560px) {
   .wrap { width: min(1080px, calc(100% - 1.5rem)); }
+  .top-inner { flex-wrap: wrap; }
   .nav {
+    flex-wrap: wrap;
     gap: 0.7rem;
     font-size: 0.68rem;
     letter-spacing: 0.04em;

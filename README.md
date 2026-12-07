@@ -1,4 +1,6 @@
-<h1 align="center">zorm</h1>
+<h1 align="center">
+  <img src="site/public/logo.svg" alt="zorm" width="480">
+</h1>
 
 <p align="center">
 <b>SQLite / Cloudflare D1 library for Zig — declared tables, bound parameters, and migration text the caller runs.</b>

@@ -13,7 +13,8 @@ const guide = isCurrent(Astro.url.pathname, "guide/");
 <header class="top">
   <div class="wrap top-inner">
     <a class="mark" href={url()} aria-current={home ? "page" : undefined}>
-      <span class="badge" aria-hidden="true">?</span> zorm
+      <img class="brand-mark" src={url("mark.svg")} alt="" width="46" height="36" />
+      zorm
     </a>
     <nav class="nav" aria-label="Primary">
       <a href={url("guide/")} aria-current={guide ? "page" : undefined}>Guide</a>
