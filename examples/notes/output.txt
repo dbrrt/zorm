@@ -1,0 +1,17 @@
+connected to zorm-notes.db
+
+0001_init
+CREATE TABLE "notes" (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+  "title" TEXT NOT NULL,
+  "body" TEXT
+);
+
+0002_add_pinned
+ALTER TABLE "notes" ADD COLUMN "pinned" INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX "notes_by_title" ON "notes" ("title");
+
+applied=2 skipped=0
+
+SELECT "id", "title", "pinned" FROM "notes" WHERE "pinned" = ? ORDER BY "id"
+  #1 Ship the demo (pinned)

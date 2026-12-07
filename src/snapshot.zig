@@ -27,6 +27,8 @@ pub const ColumnSnap = struct {
     primary_key: bool,
     auto_increment: bool,
     unique: bool,
+    /// Declared with `boolean()`. Only PostgreSQL output reads it; a missing key means false.
+    boolean: bool = false,
     default: ?[]const u8 = null, // rendered SQL literal/expr, or null
     references: ?RefSnap = null,
 };
@@ -74,6 +76,7 @@ fn columnSnap(alloc: std.mem.Allocator, col: schema.Column) !ColumnSnap {
         .primary_key = col.primary_key,
         .auto_increment = col.auto_increment,
         .unique = col.is_unique,
+        .boolean = col.is_boolean,
         .default = default_str,
         .references = ref,
     };

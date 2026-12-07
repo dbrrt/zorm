@@ -19,26 +19,80 @@ const favicon = url("favicon.png");
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script is:inline>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem("zorm-theme") === "dark" ? "dark" : "light";
+      } catch {
+        document.documentElement.dataset.theme = "light";
+      }
+      try {
+        document.documentElement.dataset.dialect = localStorage.getItem("zorm-dialect") === "postgres" ? "postgres" : "sqlite";
+      } catch {
+        document.documentElement.dataset.dialect = "sqlite";
+      }
+    </script>
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={Astro.url} />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0a0f1c" />
     <link rel="icon" href={favicon} type="image/png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Sora:wght@500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
   </head>
   <body>
     <a class="skip" href="#content">Skip to content</a>
     <Header />
+    <div class="nav-backdrop" data-nav-backdrop aria-hidden="true"></div>
     <main id="content" class={mainClass}>
       <slot />
     </main>
     <Footer />
     <script>
+      const burger = document.querySelector<HTMLButtonElement>("[data-burger]");
+      const setNav = (open: boolean) => {
+        document.documentElement.toggleAttribute("data-nav-open", open);
+        burger?.setAttribute("aria-expanded", String(open));
+      };
+      document.querySelector("[data-nav-backdrop]")?.addEventListener("click", () => setNav(false));
+      const siteHeader = document.querySelector<HTMLElement>(".top");
+      const measureHeader = () =>
+        document.documentElement.style.setProperty("--header-h", `${siteHeader?.offsetHeight ?? 54}px`);
+      measureHeader();
+      window.addEventListener("resize", measureHeader);
+      burger?.addEventListener("click", () => setNav(!document.documentElement.hasAttribute("data-nav-open")));
+      document.querySelectorAll("#site-nav a").forEach((a) => a.addEventListener("click", () => setNav(false)));
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") setNav(false);
+      });
+      window.matchMedia("(min-width: 761px)").addEventListener("change", (e) => {
+        if (e.matches) setNav(false);
+      });
+      document.querySelector("[data-theme-toggle]")?.addEventListener("click", () => {
+        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        document.documentElement.dataset.theme = next;
+        try {
+          localStorage.setItem("zorm-theme", next);
+        } catch {}
+      });
+      const syncDialect = (value: string) => {
+        document.documentElement.dataset.dialect = value;
+        document.querySelectorAll<HTMLInputElement>('input[name="dialect"]').forEach((input) => {
+          input.checked = input.value === value;
+        });
+      };
+      syncDialect(document.documentElement.dataset.dialect ?? "sqlite");
+      document.querySelectorAll<HTMLInputElement>('input[name="dialect"]').forEach((input) => {
+        input.addEventListener("change", () => {
+          syncDialect(input.value);
+          try {
+            localStorage.setItem("zorm-dialect", input.value);
+          } catch {}
+        });
+      });
       document.querySelectorAll("[data-copy]").forEach((button) => {
         button.addEventListener("click", async () => {
           const text = button.getAttribute("data-copy");

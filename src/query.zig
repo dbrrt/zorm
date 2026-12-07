@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const schema = @import("schema.zig");
+const Dialect = @import("dialect.zig").Dialect;
 
 const Column = schema.Column;
 
@@ -249,6 +250,7 @@ fn renderCondition(
     buf: *std.ArrayList(u8),
     params: *std.ArrayList(Value),
     alloc: std.mem.Allocator,
+    dialect: Dialect,
     c: Condition,
     qualify: bool,
 ) !void {
@@ -256,8 +258,9 @@ fn renderCondition(
         .leaf => |p| {
             try quoteColumn(buf, alloc, qualify, p.table, p.column);
             if (p.op.takesValue()) {
-                try buf.print(alloc, " {s} ?", .{p.op.sql()});
+                try buf.print(alloc, " {s} ", .{p.op.sql()});
                 try params.append(alloc, p.value);
+                try dialect.writePlaceholder(buf, alloc, params.items.len);
             } else {
                 try buf.print(alloc, " {s}", .{p.op.sql()});
             }
@@ -268,8 +271,8 @@ fn renderCondition(
             try buf.print(alloc, " {s}IN (", .{if (m.negated) "NOT " else ""});
             for (m.values, 0..) |value, i| {
                 if (i > 0) try buf.appendSlice(alloc, ", ");
-                try buf.append(alloc, '?');
                 try params.append(alloc, value);
+                try dialect.writePlaceholder(buf, alloc, params.items.len);
             }
             try buf.append(alloc, ')');
         },
@@ -277,19 +280,19 @@ fn renderCondition(
             const joiner = if (c == .all) " AND " else " OR ";
             // An empty group would be invalid SQL; render a constant instead.
             if (kids.len == 0) {
-                try buf.appendSlice(alloc, if (c == .all) "1" else "0");
+                try buf.appendSlice(alloc, dialect.constant(c == .all));
                 return;
             }
             try buf.append(alloc, '(');
             for (kids, 0..) |k, i| {
                 if (i > 0) try buf.appendSlice(alloc, joiner);
-                try renderCondition(buf, params, alloc, k, qualify);
+                try renderCondition(buf, params, alloc, dialect, k, qualify);
             }
             try buf.append(alloc, ')');
         },
         .not => |child| {
             try buf.appendSlice(alloc, "NOT (");
-            try renderCondition(buf, params, alloc, child.*, qualify);
+            try renderCondition(buf, params, alloc, dialect, child.*, qualify);
             try buf.append(alloc, ')');
         },
     }
@@ -301,6 +304,7 @@ fn renderClause(
     buf: *std.ArrayList(u8),
     params: *std.ArrayList(Value),
     alloc: std.mem.Allocator,
+    dialect: Dialect,
     keyword: []const u8,
     conds: []const Condition,
     qualify: bool,
@@ -309,7 +313,7 @@ fn renderClause(
     try buf.print(alloc, " {s} ", .{keyword});
     for (conds, 0..) |c, i| {
         if (i > 0) try buf.appendSlice(alloc, " AND ");
-        try renderCondition(buf, params, alloc, c, qualify);
+        try renderCondition(buf, params, alloc, dialect, c, qualify);
     }
 }
 
@@ -609,7 +613,7 @@ fn Select(comptime tables: anytype) type {
             return next;
         }
 
-        pub fn toSql(self: *Self) !Rendered {
+        pub fn toSql(self: *Self, dialect: Dialect) !Rendered {
             if (self.err) |e| return e;
 
             var buf: std.ArrayList(u8) = .empty;
@@ -644,7 +648,7 @@ fn Select(comptime tables: anytype) type {
                 }
             }
 
-            try renderClause(&buf, &params, self.alloc, "WHERE", self.preds.items, qualify);
+            try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, qualify);
 
             if (self.groups.items.len > 0) {
                 try buf.appendSlice(self.alloc, " GROUP BY ");
@@ -654,7 +658,7 @@ fn Select(comptime tables: anytype) type {
                 }
             }
 
-            try renderClause(&buf, &params, self.alloc, "HAVING", self.havings.items, qualify);
+            try renderClause(&buf, &params, self.alloc, dialect, "HAVING", self.havings.items, qualify);
 
             if (self.orders.items.len > 0) {
                 try buf.appendSlice(self.alloc, " ORDER BY ");
@@ -745,7 +749,7 @@ pub const InsertBuilder = struct {
         return self;
     }
 
-    pub fn toSql(self: *InsertBuilder) !Rendered {
+    pub fn toSql(self: *InsertBuilder, dialect: Dialect) !Rendered {
         if (self.err) |e| return e;
         if (self.rows.items.len == 0) return error.NoValues;
 
@@ -772,8 +776,8 @@ pub const InsertBuilder = struct {
             for (row, 0..) |a, ci| {
                 if (!std.mem.eql(u8, a.column, columns[ci].column)) return error.RowShapeMismatch;
                 if (ci > 0) try buf.appendSlice(self.alloc, ", ");
-                try buf.append(self.alloc, '?');
                 try params.append(self.alloc, a.value);
+                try dialect.writePlaceholder(&buf, self.alloc, params.items.len);
             }
             try buf.append(self.alloc, ')');
         }
@@ -831,7 +835,7 @@ pub const UpdateBuilder = struct {
         return self;
     }
 
-    pub fn toSql(self: *UpdateBuilder) !Rendered {
+    pub fn toSql(self: *UpdateBuilder, dialect: Dialect) !Rendered {
         if (self.err) |e| return e;
         if (self.assignments.items.len == 0) return error.NoValues;
 
@@ -843,11 +847,12 @@ pub const UpdateBuilder = struct {
         try buf.print(self.alloc, "UPDATE \"{s}\" SET ", .{self.table_name});
         for (self.assignments.items, 0..) |a, i| {
             if (i > 0) try buf.appendSlice(self.alloc, ", ");
-            try buf.print(self.alloc, "\"{s}\" = ?", .{a.column});
+            try buf.print(self.alloc, "\"{s}\" = ", .{a.column});
             try params.append(self.alloc, a.value);
+            try dialect.writePlaceholder(&buf, self.alloc, params.items.len);
         }
 
-        try renderClause(&buf, &params, self.alloc, "WHERE", self.preds.items, false);
+        try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, false);
 
         return .{
             .sql = try buf.toOwnedSlice(self.alloc),
@@ -885,7 +890,7 @@ pub const DeleteBuilder = struct {
         return self;
     }
 
-    pub fn toSql(self: *DeleteBuilder) !Rendered {
+    pub fn toSql(self: *DeleteBuilder, dialect: Dialect) !Rendered {
         if (self.err) |e| return e;
 
         var buf: std.ArrayList(u8) = .empty;
@@ -894,7 +899,7 @@ pub const DeleteBuilder = struct {
         errdefer params.deinit(self.alloc);
 
         try buf.print(self.alloc, "DELETE FROM \"{s}\"", .{self.table_name});
-        try renderClause(&buf, &params, self.alloc, "WHERE", self.preds.items, false);
+        try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, false);
 
         return .{
             .sql = try buf.toOwnedSlice(self.alloc),
@@ -927,7 +932,7 @@ test "select with where, order and limit" {
         .orderBy(test_users.email, false)
         .limit(10)
         .offset(20)
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -946,7 +951,7 @@ test "insert with returning" {
     var r = try q.values(&.{
         set(test_users.email, .{ .text = "a@b.co" }),
         set(test_users.name, .{ .text = "Ada" }),
-    }).returning(&.{test_users.id}).toSql();
+    }).returning(&.{test_users.id}).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -963,7 +968,7 @@ test "update with where" {
 
     var r = try q.set(&.{set(test_users.name, .{ .text = "Grace" })})
         .where(eq(test_users.id, .{ .int = 7 }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -980,7 +985,7 @@ test "delete with where" {
     var q = delete(alloc, test_users);
     defer q.deinit();
 
-    var r = try q.where(lt(test_users.age, .{ .int = 13 })).toSql();
+    var r = try q.where(lt(test_users.age, .{ .int = 13 })).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings("DELETE FROM \"users\" WHERE \"age\" < ?", r.sql);
@@ -1000,7 +1005,7 @@ test "where with nested AND/OR/NOT groups" {
             like(test_users.email, .{ .text = "%@z.dev" }),
             not_(&isNull(test_users.name)),
         }),
-    })).toSql();
+    })).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1023,7 +1028,7 @@ test "multiple where() calls are ANDed at the top level" {
             eq(test_users.name, .{ .text = "Ada" }),
             eq(test_users.name, .{ .text = "Grace" }),
         }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1044,7 +1049,7 @@ test "aggregate select with group by and having" {
         .groupBy(test_users.age)
         .having(gt(Column{ .name = "n", .sql_type = .integer }, .{ .int = 1 }))
         .orderBy(test_users.age, false)
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1062,7 +1067,7 @@ test "aggregate functions over a column" {
 
     var r = try q.aggregate(.avg, test_users.age, "avg_age")
         .aggregate(.max, test_users.age, null)
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1079,7 +1084,7 @@ test "multi-row insert" {
     var r = try q.valuesMany(&.{
         &.{ set(test_users.email, .{ .text = "a@b.co" }), set(test_users.name, .{ .text = "Ada" }) },
         &.{ set(test_users.email, .{ .text = "g@h.co" }), set(test_users.name, .{ .text = "Grace" }) },
-    }).toSql();
+    }).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1097,7 +1102,7 @@ test "insert rejects mismatched row shapes" {
 
     _ = q.values(&.{ set(test_users.email, .{ .text = "a@b.co" }), set(test_users.name, .{ .text = "Ada" }) })
         .values(&.{set(test_users.email, .{ .text = "g@h.co" })});
-    try std.testing.expectError(error.RowShapeMismatch, q.toSql());
+    try std.testing.expectError(error.RowShapeMismatch, q.toSql(.sqlite));
 }
 
 const listed = schema.table("users", struct {
@@ -1113,7 +1118,7 @@ test "membership match binds values in order" {
 
     var r = try q.pick(&.{listed.id})
         .where(inList(listed.id, &.{ .{ .text = "ada" }, .{ .text = "grace" } }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1132,7 +1137,7 @@ test "membership match of integers is not interpolated" {
 
     var r = try q.pick(&.{listed.age})
         .where(inList(listed.age, &.{ .{ .int = 1 }, .{ .int = 2 } }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1151,7 +1156,7 @@ test "one-value membership stays IN" {
 
     var r = try q.pick(&.{listed.id})
         .where(inList(listed.id, &.{.{ .text = "ada" }}))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1171,7 +1176,7 @@ test "membership match composed with a later comparison" {
             inList(listed.id, &.{ .{ .text = "ada" }, .{ .text = "grace" } }),
             gte(listed.age, .{ .int = 18 }),
         }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1191,7 +1196,7 @@ test "membership exclusion binds values in order" {
 
     var r = try q.pick(&.{listed.id})
         .where(notIn(listed.status, &.{ .{ .text = "archived" }, .{ .text = "deleted" } }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1212,7 +1217,7 @@ test "negated membership stays inside the list" {
             notIn(listed.status, &.{ .{ .text = "archived" }, .{ .text = "deleted" } }),
             gte(listed.age, .{ .int = 18 }),
         }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1228,12 +1233,12 @@ test "empty membership list fails the render" {
     var match = select(alloc, listed);
     defer match.deinit();
     _ = match.where(inList(listed.id, &.{}));
-    try std.testing.expectError(error.EmptyInList, match.toSql());
+    try std.testing.expectError(error.EmptyInList, match.toSql(.sqlite));
 
     var exclude = select(alloc, listed);
     defer exclude.deinit();
     _ = exclude.where(notIn(listed.status, &.{}));
-    try std.testing.expectError(error.EmptyInList, exclude.toSql());
+    try std.testing.expectError(error.EmptyInList, exclude.toSql(.sqlite));
 }
 
 const meal_slots = schema.table("meal_slots", struct {
@@ -1256,7 +1261,7 @@ test "inner join qualifies columns and binds the filter" {
 
     var r = try q.pick(&.{ meal_slots.day_index, week_plans.id })
         .where(eq(meal_slots.plan_id, .{ .text = "w1" }))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1275,7 +1280,7 @@ test "left join follows an inner join" {
         .leftJoin(recipes, &.{.{ recipes.id, meal_slots.recipe_id }});
     defer q.deinit();
 
-    var r = try q.pick(&.{ meal_slots.day_index, recipes.title }).toSql();
+    var r = try q.pick(&.{ meal_slots.day_index, recipes.title }).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1293,7 +1298,7 @@ test "two join equalities stay in caller order" {
     });
     defer q.deinit();
 
-    var r = try q.toSql();
+    var r = try q.toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1307,7 +1312,7 @@ test "select with no column list is a star" {
     var q = select(alloc, test_users);
     defer q.deinit();
 
-    var r = try q.toSql();
+    var r = try q.toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings("SELECT * FROM \"users\"", r.sql);
@@ -1319,7 +1324,7 @@ test "descending order appends DESC and a later column stays bare" {
     var q = select(alloc, test_users);
     defer q.deinit();
 
-    var r = try q.orderBy(test_users.email, true).orderBy(test_users.age, false).toSql();
+    var r = try q.orderBy(test_users.email, true).orderBy(test_users.age, false).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1332,14 +1337,14 @@ test "limit and offset are independent literals" {
     const alloc = std.testing.allocator;
     var limited = select(alloc, test_users);
     defer limited.deinit();
-    var limit_sql = try limited.limit(5).toSql();
+    var limit_sql = try limited.limit(5).toSql(.sqlite);
     defer limit_sql.deinit(alloc);
     try std.testing.expectEqualStrings("SELECT * FROM \"users\" LIMIT 5", limit_sql.sql);
     try std.testing.expect(std.mem.indexOf(u8, limit_sql.sql, "OFFSET") == null);
 
     var shifted = select(alloc, test_users);
     defer shifted.deinit();
-    var offset_sql = try shifted.offset(3).toSql();
+    var offset_sql = try shifted.offset(3).toSql(.sqlite);
     defer offset_sql.deinit(alloc);
     try std.testing.expectEqualStrings("SELECT * FROM \"users\" OFFSET 3", offset_sql.sql);
     try std.testing.expect(std.mem.indexOf(u8, offset_sql.sql, "LIMIT") == null);
@@ -1355,7 +1360,7 @@ test "comparisons bind real, blob, boolean, and null" {
         lte(test_users.age, .{ .boolean = true }),
         eq(test_users.name, .nul),
         eq(test_users.email, .{ .blob = "secret-blob" }),
-    })).toSql();
+    })).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1376,12 +1381,12 @@ test "empty insert and an empty row fail with NoValues" {
     const alloc = std.testing.allocator;
     var empty = insert(alloc, test_users);
     defer empty.deinit();
-    try std.testing.expectError(error.NoValues, empty.toSql());
+    try std.testing.expectError(error.NoValues, empty.toSql(.sqlite));
 
     var blank = insert(alloc, test_users);
     defer blank.deinit();
     _ = blank.values(&.{});
-    try std.testing.expectError(error.NoValues, blank.toSql());
+    try std.testing.expectError(error.NoValues, blank.toSql(.sqlite));
 }
 
 test "insert rejects a later row whose columns are in a different order" {
@@ -1396,7 +1401,7 @@ test "insert rejects a later row whose columns are in a different order" {
         set(test_users.name, .{ .text = "Grace" }),
         set(test_users.email, .{ .text = "g@h.co" }),
     });
-    try std.testing.expectError(error.RowShapeMismatch, q.toSql());
+    try std.testing.expectError(error.RowShapeMismatch, q.toSql(.sqlite));
 }
 
 test "returning lists every requested column" {
@@ -1406,7 +1411,7 @@ test "returning lists every requested column" {
 
     var r = try q.values(&.{set(test_users.email, .{ .text = "a@b.co" })})
         .returning(&.{ test_users.id, test_users.email })
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1420,11 +1425,11 @@ test "update with no assignments fails, and no filter omits WHERE" {
     const alloc = std.testing.allocator;
     var bare = update(alloc, test_users);
     defer bare.deinit();
-    try std.testing.expectError(error.NoValues, bare.toSql());
+    try std.testing.expectError(error.NoValues, bare.toSql(.sqlite));
 
     var q = update(alloc, test_users);
     defer q.deinit();
-    var r = try q.set(&.{set(test_users.name, .{ .text = "Grace" })}).toSql();
+    var r = try q.set(&.{set(test_users.name, .{ .text = "Grace" })}).toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings("UPDATE \"users\" SET \"name\" = ?", r.sql);
@@ -1437,7 +1442,7 @@ test "delete with no filter omits WHERE" {
     var q = delete(alloc, test_users);
     defer q.deinit();
 
-    var r = try q.toSql();
+    var r = try q.toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings("DELETE FROM \"users\"", r.sql);
@@ -1453,7 +1458,7 @@ test "sum and min aggregates, and a second group column" {
         .aggregate(.min, test_users.age, null)
         .groupBy(test_users.age)
         .groupBy(test_users.name)
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1469,7 +1474,7 @@ test "a filter on a table that is not in the statement fails" {
     defer q.deinit();
 
     _ = q.where(eq(meal_slots.plan_id, .{ .text = "w1" }));
-    try std.testing.expectError(error.ColumnNotInScope, q.toSql());
+    try std.testing.expectError(error.ColumnNotInScope, q.toSql(.sqlite));
 }
 
 test "one-value exclusion stays NOT IN" {
@@ -1479,7 +1484,7 @@ test "one-value exclusion stays NOT IN" {
 
     var r = try q.pick(&.{listed.id})
         .where(notIn(listed.status, &.{.{ .text = "archived" }}))
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1494,13 +1499,13 @@ test "an empty AND group renders 1 and an empty OR group renders 0" {
     const alloc = std.testing.allocator;
     var all = select(alloc, test_users);
     defer all.deinit();
-    var all_sql = try all.where(and_(&.{})).toSql();
+    var all_sql = try all.where(and_(&.{})).toSql(.sqlite);
     defer all_sql.deinit(alloc);
     try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE 1", all_sql.sql);
 
     var any = select(alloc, test_users);
     defer any.deinit();
-    var any_sql = try any.where(or_(&.{})).toSql();
+    var any_sql = try any.where(or_(&.{})).toSql(.sqlite);
     defer any_sql.deinit(alloc);
     try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE 0", any_sql.sql);
 }
@@ -1512,7 +1517,7 @@ test "a filter and order on the joined table stay qualified" {
 
     var r = try q.where(eq(week_plans.id, .{ .text = "w1" }))
         .orderBy(week_plans.id, true)
-        .toSql();
+        .toSql(.sqlite);
     defer r.deinit(alloc);
 
     try std.testing.expectEqualStrings(
@@ -1542,4 +1547,55 @@ test "writeDebug renders each bound value" {
     }
 
     try std.testing.expectEqualStrings("NULL 7 1.5 'Ada' <blob 4B> false", buf.items);
+}
+
+test "postgres numbers placeholders across where, insert and update" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q
+        .where(gte(test_users.age, .{ .int = 18 }))
+        .where(or_(&.{ eq(test_users.name, .{ .text = "a" }), eq(test_users.name, .{ .text = "b" }) }))
+        .toSql(.postgres);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" WHERE \"age\" >= $1 AND (\"name\" = $2 OR \"name\" = $3)",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 3), r.params.len);
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    var ri = try ins.values(&.{ set(test_users.email, .{ .text = "a@b.co" }), set(test_users.name, .{ .text = "A" }) }).toSql(.postgres);
+    defer ri.deinit(alloc);
+    try std.testing.expectEqualStrings("INSERT INTO \"users\" (\"email\", \"name\") VALUES ($1, $2)", ri.sql);
+
+    var upd = update(alloc, test_users);
+    defer upd.deinit();
+    var ru = try upd.set(&.{set(test_users.name, .{ .text = "N" })}).where(eq(test_users.id, .{ .int = 7 })).toSql(.postgres);
+    defer ru.deinit(alloc);
+    try std.testing.expectEqualStrings("UPDATE \"users\" SET \"name\" = $1 WHERE \"id\" = $2", ru.sql);
+}
+
+test "postgres numbers membership values and renders empty groups as booleans" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q
+        .where(inList(test_users.id, &.{ .{ .int = 1 }, .{ .int = 2 } }))
+        .where(gte(test_users.age, .{ .int = 3 }))
+        .toSql(.postgres);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" WHERE \"id\" IN ($1, $2) AND \"age\" >= $3",
+        r.sql,
+    );
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.postgres);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE FALSE", re.sql);
 }

@@ -51,11 +51,11 @@ pub fn main() !void {
     // 1. DDL from the schema.
     banner("CREATE TABLE (from schema)");
     inline for (.{ users, posts }) |tbl| {
-        const sql = try zorm.createTable(alloc, tbl, true);
+        const sql = try zorm.createTable(alloc, tbl, .sqlite, true);
         defer alloc.free(sql);
         print("{s}\n", .{sql});
     }
-    const idx_sql = try zorm.createIndex(alloc, posts_by_author, true);
+    const idx_sql = try zorm.createIndex(alloc, posts_by_author, .sqlite, true);
     defer alloc.free(idx_sql);
     print("{s}\n", .{idx_sql});
 
@@ -73,12 +73,12 @@ pub fn main() !void {
 
     // 3. Generate migrations by diffing snapshots.
     banner("Migration 0001 (empty -> v1)");
-    const mig_0001 = try zorm.generateMigration(alloc, zorm.snapshot.empty, snap_v1);
+    const mig_0001 = try zorm.generateMigration(alloc, zorm.snapshot.empty, snap_v1, .sqlite);
     defer alloc.free(mig_0001);
     print("{s}", .{mig_0001});
 
     banner("Migration 0002 (v1 -> v2, adds users.age + users_by_name index)");
-    const mig_0002 = try zorm.generateMigration(alloc, snap_v1, snap_v2);
+    const mig_0002 = try zorm.generateMigration(alloc, snap_v1, snap_v2, .sqlite);
     defer alloc.free(mig_0002);
     print("{s}", .{mig_0002});
 
@@ -92,9 +92,9 @@ pub fn main() !void {
         .{ .tag = "0002_add_age", .up_sql = mig_0002 },
     };
     const now: i64 = 1_752_624_000; // 2025-07-16, illustrative fixed timestamp
-    const first = try zorm.applyMigrations(mem.executor(), &migrations, now);
+    const first = try zorm.applyMigrations(mem.executor(), .sqlite, &migrations, now);
     print("first run : applied={d} skipped={d}\n", .{ first.applied, first.skipped });
-    const second = try zorm.applyMigrations(mem.executor(), &migrations, now);
+    const second = try zorm.applyMigrations(mem.executor(), .sqlite, &migrations, now);
     print("second run: applied={d} skipped={d} (idempotent)\n", .{ second.applied, second.skipped });
 
     print("\n\x1b[32mzorm demo complete.\x1b[0m\n", .{});

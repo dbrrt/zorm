@@ -1,0 +1,8 @@
+---
+interface Props {
+  dialect: "sqlite" | "postgres";
+}
+const { dialect } = Astro.props;
+---
+
+<div class={`for-dialect for-dialect-${dialect}`}><slot /></div>

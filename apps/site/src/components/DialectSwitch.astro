@@ -1,0 +1,22 @@
+---
+import { databases } from "../lib/logos";
+
+const options = [
+  { value: "sqlite", label: "SQLite", icon: databases.find((db) => db.id === "sqlite")!.path },
+  { value: "postgres", label: "PostgreSQL", icon: databases.find((db) => db.id === "postgresql")!.path },
+];
+---
+
+<div class="dialect" role="radiogroup" aria-label="SQL dialect">
+  {
+    options.map((option, index) => (
+      <label class="dialect-opt">
+        <input type="radio" name="dialect" value={option.value} checked={index === 0} />
+        <svg class="dialect-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d={option.icon} />
+        </svg>
+        <span>{option.label}</span>
+      </label>
+    ))
+  }
+</div>

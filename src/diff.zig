@@ -13,6 +13,10 @@
 
 const std = @import("std");
 const snapshot = @import("snapshot.zig");
+const schema = @import("schema.zig");
+const dialect_mod = @import("dialect.zig");
+
+const Dialect = dialect_mod.Dialect;
 
 const Snapshot = snapshot.Snapshot;
 const TableSnap = snapshot.TableSnap;
@@ -55,21 +59,34 @@ fn columnChanged(a: ColumnSnap, b: ColumnSnap) bool {
     return false;
 }
 
-fn renderColumnSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, col: ColumnSnap) !void {
-    try buf.print(alloc, "\"{s}\" {s}", .{ col.name, col.type });
-    if (col.primary_key) {
-        try buf.appendSlice(alloc, " PRIMARY KEY");
-        if (col.auto_increment) try buf.appendSlice(alloc, " AUTOINCREMENT");
-    } else {
-        if (col.not_null) try buf.appendSlice(alloc, " NOT NULL");
-        if (col.unique) try buf.appendSlice(alloc, " UNIQUE");
-    }
-    if (col.default) |d| try buf.print(alloc, " DEFAULT {s}", .{d});
-    if (col.references) |fk| {
-        try buf.print(alloc, " REFERENCES \"{s}\"(\"{s}\")", .{ fk.table, fk.column });
-        if (!std.mem.eql(u8, fk.on_delete, "NO ACTION")) {
-            try buf.print(alloc, " ON DELETE {s}", .{fk.on_delete});
-        }
+fn renderColumnSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, col: ColumnSnap) !void {
+    try dialect_mod.writeColumn(dialect, buf, alloc, .{
+        .name = col.name,
+        .sql_type = schema.SqlType.fromDdl(col.type),
+        .is_boolean = col.boolean,
+        .not_null = col.not_null,
+        .primary_key = col.primary_key,
+        .auto_increment = col.auto_increment,
+        .unique = col.unique,
+        .default = col.default,
+        .ref_table = if (col.references) |fk| fk.table else null,
+        .ref_column = if (col.references) |fk| fk.column else "",
+        .on_delete = if (col.references) |fk| fk.on_delete else "NO ACTION",
+    });
+}
+
+fn writeChangedWarning(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, table: []const u8, column: []const u8) !void {
+    switch (dialect) {
+        .sqlite => try buf.print(
+            alloc,
+            "-- WARNING: column \"{s}\".\"{s}\" changed; SQLite needs a table rebuild — review manually.\n",
+            .{ table, column },
+        ),
+        .postgres => try buf.print(
+            alloc,
+            "-- WARNING: column \"{s}\".\"{s}\" changed; zorm does not alter existing columns — review manually.\n",
+            .{ table, column },
+        ),
     }
 }
 
@@ -121,11 +138,11 @@ fn changedKeyColumn(old_key: []const []const u8, new_key: []const []const u8) []
     return old_key[0];
 }
 
-fn createTableSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, table: TableSnap) !void {
+fn createTableSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, table: TableSnap) !void {
     try buf.print(alloc, "CREATE TABLE \"{s}\" (\n", .{table.name});
     for (table.columns, 0..) |col, i| {
         try buf.appendSlice(alloc, "  ");
-        try renderColumnSnap(buf, alloc, col);
+        try renderColumnSnap(buf, alloc, dialect, col);
         if (i + 1 < table.columns.len or table.primary_key.len > 0) try buf.appendSlice(alloc, ",");
         try buf.append(alloc, '\n');
     }
@@ -142,7 +159,7 @@ fn createTableSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, table: Tab
 
 /// Generate the migration SQL from `old` to `new`. Returns an empty string
 /// when the snapshots are equivalent. Caller owns the result.
-pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot) ![]u8 {
+pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot, dialect: Dialect) ![]u8 {
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(alloc);
 
@@ -157,17 +174,13 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot) ![]u8 {
         const maybe_old = findTable(old, nt.name);
         if (maybe_old == null) {
             // New table.
-            try createTableSnap(&buf, alloc, nt);
+            try createTableSnap(&buf, alloc, dialect, nt);
             continue;
         }
         const ot = maybe_old.?;
 
         if (keysDiffer(ot.primary_key, nt.primary_key)) {
-            try buf.print(
-                alloc,
-                "-- WARNING: column \"{s}\".\"{s}\" changed; SQLite needs a table rebuild — review manually.\n",
-                .{ nt.name, changedKeyColumn(ot.primary_key, nt.primary_key) },
-            );
+            try writeChangedWarning(&buf, alloc, dialect, nt.name, changedKeyColumn(ot.primary_key, nt.primary_key));
         }
 
         // Added / changed columns.
@@ -175,14 +188,10 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot) ![]u8 {
             const oc = findColumn(ot, nc.name);
             if (oc == null) {
                 try buf.print(alloc, "ALTER TABLE \"{s}\" ADD COLUMN ", .{nt.name});
-                try renderColumnSnap(&buf, alloc, nc);
+                try renderColumnSnap(&buf, alloc, dialect, nc);
                 try buf.appendSlice(alloc, ";\n");
             } else if (columnChanged(oc.?, nc)) {
-                try buf.print(
-                    alloc,
-                    "-- WARNING: column \"{s}\".\"{s}\" changed; SQLite needs a table rebuild — review manually.\n",
-                    .{ nt.name, nc.name },
-                );
+                try writeChangedWarning(&buf, alloc, dialect, nt.name, nc.name);
             }
         }
 
@@ -235,7 +244,7 @@ const c_email: ColumnSnap = .{
 test "create a new table from empty" {
     const alloc = std.testing.allocator;
     const new: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{ c_id, c_email } }} };
-    const sql = try generate(alloc, snapshot.empty, new);
+    const sql = try generate(alloc, snapshot.empty, new, .sqlite);
     defer alloc.free(sql);
 
     try std.testing.expectEqualStrings(
@@ -266,7 +275,7 @@ test "add and drop columns, drop table" {
         .{ .name = "users", .columns = &.{ c_id, c_name } },
     } };
 
-    const sql = try generate(alloc, old, new);
+    const sql = try generate(alloc, old, new, .sqlite);
     defer alloc.free(sql);
 
     try std.testing.expectEqualStrings(
@@ -290,7 +299,7 @@ test "changed column is flagged, not silently altered" {
     const old: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{c_email} }} };
     const new: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{c_email_v2} }} };
 
-    const sql = try generate(alloc, old, new);
+    const sql = try generate(alloc, old, new, .sqlite);
     defer alloc.free(sql);
     try std.testing.expect(std.mem.indexOf(u8, sql, "WARNING") != null);
 }
@@ -307,7 +316,7 @@ test "create, drop and rebuild indexes" {
     const old: Snapshot = .{ .tables = &.{tbl}, .indexes = &.{ ix_email, ix_id } };
     const new: Snapshot = .{ .tables = &.{tbl}, .indexes = &.{ix_email_uq} };
 
-    const sql = try generate(alloc, old, new);
+    const sql = try generate(alloc, old, new, .sqlite);
     defer alloc.free(sql);
 
     try std.testing.expectEqualStrings(
@@ -352,7 +361,7 @@ test "new table with a composite key includes the constraint" {
         .columns = &.{ completion_account, completion_key_col, completion_at },
         .primary_key = &.{ "account_id", "completion_key" },
     };
-    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} });
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} }, .sqlite);
     defer alloc.free(sql);
 
     try std.testing.expectEqualStrings(
@@ -380,7 +389,7 @@ test "changed composite key warns and does not rebuild" {
         .primary_key = &.{ "account_id", "completed_at" },
     }} };
 
-    const sql = try generate(alloc, old, new);
+    const sql = try generate(alloc, old, new, .sqlite);
     defer alloc.free(sql);
     try std.testing.expectEqualStrings(
         "-- WARNING: column \"calendar_completions\".\"completed_at\" changed; SQLite needs a table rebuild — review manually.\n",
@@ -404,7 +413,7 @@ test "a longer composite key names the first column of the longer list" {
         .primary_key = &.{ "account_id", "completion_key", "completed_at" },
     }} };
 
-    const sql = try generate(alloc, old, new);
+    const sql = try generate(alloc, old, new, .sqlite);
     defer alloc.free(sql);
     try std.testing.expectEqualStrings(
         "-- WARNING: column \"calendar_completions\".\"account_id\" changed; SQLite needs a table rebuild — review manually.\n",
@@ -415,7 +424,7 @@ test "a longer composite key names the first column of the longer list" {
 test "identical snapshots produce no SQL" {
     const alloc = std.testing.allocator;
     const s: Snapshot = .{ .tables = &.{.{ .name = "users", .columns = &.{ c_id, c_email } }} };
-    const sql = try generate(alloc, s, s);
+    const sql = try generate(alloc, s, s, .sqlite);
     defer alloc.free(sql);
     try std.testing.expectEqual(@as(usize, 0), sql.len);
 }
@@ -434,7 +443,7 @@ fn diffEmail(alloc: std.mem.Allocator, before: ColumnSnap, after: ColumnSnap) ![
     const new_cols = [_]ColumnSnap{after};
     const old_tables = [_]TableSnap{.{ .name = "users", .columns = &old_cols }};
     const new_tables = [_]TableSnap{.{ .name = "users", .columns = &new_cols }};
-    return generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables });
+    return generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables }, .sqlite);
 }
 
 test "changed delete action warns and does not alter" {
@@ -493,7 +502,7 @@ test "added column keeps its reference" {
     const new_cols = [_]ColumnSnap{ c_id, org_id };
     const old_tables = [_]TableSnap{.{ .name = "users", .columns = &old_cols }};
     const new_tables = [_]TableSnap{.{ .name = "users", .columns = &new_cols }};
-    const sql = try generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables });
+    const sql = try generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables }, .sqlite);
     defer alloc.free(sql);
     try std.testing.expectEqualStrings(
         "ALTER TABLE \"users\" ADD COLUMN \"org_id\" INTEGER REFERENCES \"orgs\"(\"id\") ON DELETE CASCADE;\n",
@@ -518,7 +527,40 @@ test "dropping a referenced column stays a drop" {
     const new_cols = [_]ColumnSnap{c_id};
     const old_tables = [_]TableSnap{.{ .name = "users", .columns = &old_cols }};
     const new_tables = [_]TableSnap{.{ .name = "users", .columns = &new_cols }};
-    const sql = try generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables });
+    const sql = try generate(alloc, .{ .tables = &old_tables }, .{ .tables = &new_tables }, .sqlite);
     defer alloc.free(sql);
     try std.testing.expectEqualStrings("ALTER TABLE \"users\" DROP COLUMN \"email\";\n", sql);
+}
+
+test "postgres migration renders identity keys, BOOLEAN defaults and its own warning" {
+    const alloc = std.testing.allocator;
+    const flag: ColumnSnap = .{
+        .name = "active",
+        .type = "INTEGER",
+        .not_null = true,
+        .primary_key = false,
+        .auto_increment = false,
+        .unique = false,
+        .boolean = true,
+        .default = "1",
+    };
+    const created: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email, flag } };
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} }, .postgres);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE \"users\" (\n" ++
+            "  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n" ++
+            "  \"email\" TEXT NOT NULL UNIQUE,\n" ++
+            "  \"active\" BOOLEAN NOT NULL DEFAULT TRUE\n" ++
+            ");\n",
+        sql,
+    );
+
+    var changed_email = c_email;
+    changed_email.unique = false;
+    const old: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const new: TableSnap = .{ .name = "users", .columns = &.{ c_id, changed_email } };
+    const warn = try generate(alloc, .{ .tables = &.{old} }, .{ .tables = &.{new} }, .postgres);
+    defer alloc.free(warn);
+    try std.testing.expect(std.mem.indexOf(u8, warn, "-- WARNING: column \"users\".\"email\" changed; zorm does not alter existing columns") != null);
 }

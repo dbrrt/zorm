@@ -4,6 +4,7 @@
 //! This wave adds snapshot, diff, and migrate. The library still does not
 //! open a database.
 
+pub const dialect = @import("dialect.zig");
 pub const schema = @import("schema.zig");
 pub const ddl = @import("ddl.zig");
 pub const query = @import("query.zig");
@@ -12,6 +13,8 @@ pub const diff = @import("diff.zig");
 pub const migrate = @import("migrate.zig");
 
 pub const version = "0.1.0";
+
+pub const Dialect = dialect.Dialect;
 
 pub const Column = schema.Column;
 pub const SqlType = schema.SqlType;
@@ -70,6 +73,7 @@ pub const Executor = migrate.Executor;
 pub const applyMigrations = migrate.apply;
 
 test {
+    _ = dialect;
     _ = schema;
     _ = ddl;
     _ = query;

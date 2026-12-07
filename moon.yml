@@ -36,6 +36,16 @@ tasks:
     options:
       outputStyle: stream
 
+  example:
+    description: Run the notes app against a real SQLite database. Needs libsqlite3-dev.
+    command: zig build example
+    inputs:
+      - group://library
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream
+
   check-wasm:
     description: Compile a freestanding wasm32 object that imports this module.
     command: zig build check-wasm

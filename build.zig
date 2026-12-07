@@ -27,6 +27,20 @@ pub fn build(b: *std.Build) void {
     const demo_step = b.step("demo", "Run the zorm end-to-end demo");
     demo_step.dependOn(&run_demo.step);
 
+    // A real database. Needs the SQLite development files (libsqlite3-dev).
+    const notes_mod = b.createModule(.{
+        .root_source_file = b.path("examples/notes/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    notes_mod.addImport("zorm", mod);
+    notes_mod.linkSystemLibrary("sqlite3", .{});
+    const notes_exe = b.addExecutable(.{ .name = "zorm-notes", .root_module = notes_mod });
+    const run_notes = b.addRunArtifact(notes_exe);
+    const notes_step = b.step("example", "Run the notes app against a real SQLite database");
+    notes_step.dependOn(&run_notes.step);
+
     // Always release. A debug bench measures safety checks, not statement construction.
     const bench_zorm = b.createModule(.{
         .root_source_file = b.path("src/zorm.zig"),

@@ -1,13 +1,17 @@
 ---
 import CodeBlock from "../components/CodeBlock.astro";
-import Databases from "../components/Databases.astro";
+import DialectSwitch from "../components/DialectSwitch.astro";
+import DialectCode from "../components/DialectCode.astro";
+import ForDialect from "../components/ForDialect.astro";
 import Base from "../layouts/Base.astro";
-import { highlight } from "../lib/highlight";
 import {
   buildZig,
   buildZigHtml,
   createUsers,
   createUsersCopy,
+  dialectArgCopy,
+  createUsersPg,
+  createUsersPgCopy,
   fetchCommand,
   fetchCommandHtml,
   imports,
@@ -28,37 +32,42 @@ import {
   selectEmailCopy,
   selectEmailSql,
   selectEmailSqlCopy,
+  selectEmailSqlPg,
+  selectEmailSqlPgCopy,
 } from "../lib/samples";
 
-const sections = [
-  ["target", "Target"],
-  ["install", "Install"],
-  ["declare", "Declare"],
-  ["query", "Query"],
-  ["join", "Join"],
-  ["migrate", "Migrate"],
-  ["rules", "Rules"],
-  ["build", "Build"],
-  ["contracts", "Contracts"],
-] as const;
-
-const commands = [
-  ["moon run zorm:test", "Host tests"],
-  ["moon run zorm:demo", "Print, apply, then skip"],
-  ["moon run zorm:check-wasm", "Compile freestanding wasm32"],
-  ["moon run zorm:bench", "Time zorm only"],
-  ["moon run bench:compare", "Time every framework"],
-] as const;
-
-const contracts = [
-  ["https://github.com/dbrrt/zorm/blob/main/specs/001-schema-ddl/contracts/schema.md", "Schema"],
-  ["https://github.com/dbrrt/zorm/blob/main/specs/002-query-builder/contracts/queries.md", "Queries"],
-  ["https://github.com/dbrrt/zorm/blob/main/specs/003-snapshot-migrate/contracts/migrations.md", "Migrations"],
-  ["https://github.com/dbrrt/zorm/blob/main/specs/005-membership-filter/contracts/membership.md", "Membership"],
-  ["https://github.com/dbrrt/zorm/blob/main/specs/006-table-joins/contracts/joins.md", "Joins"],
-  ["https://github.com/dbrrt/zorm/blob/main/specs/007-composite-key/contracts/composite-key.md", "Composite keys"],
-  ["https://github.com/dbrrt/zorm/blob/main/specs/008-reference-diff/contracts/reference-diff.md", "Reference diff"],
-] as const;
+const sections: { id: string; label: string; children?: [string, string][] }[] = [
+  { id: "dialect", label: "Dialect" },
+  {
+    id: "install",
+    label: "Install",
+    children: [
+      ["fetch", "Fetch the package"],
+      ["build-zig", "Add it to build.zig"],
+      ["path-dependency", "Use a local path"],
+    ],
+  },
+  {
+    id: "declare",
+    label: "Declare",
+    children: [
+      ["tables", "Tables"],
+      ["references", "References"],
+      ["indexes", "Indexes"],
+    ],
+  },
+  {
+    id: "query",
+    label: "Query",
+    children: [
+      ["select", "Select and filter"],
+      ["rendered-sql", "Rendered SQL"],
+    ],
+  },
+  { id: "join", label: "Join" },
+  { id: "migrate", label: "Migrate" },
+  { id: "rules", label: "Rules" },
+];
 ---
 
 <Base
@@ -67,46 +76,72 @@ const contracts = [
   mainClass="wrap guide"
 >
   <nav class="rail" aria-label="On this page">
-    {sections.map(([id, label]) => <a href={`#${id}`}>{label}</a>)}
+    <button class="rail-toggle" type="button" aria-expanded="false" data-rail-toggle>
+      <span class="rail-kicker">On this page</span>
+      <span class="rail-current" data-rail-current>Dialect</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+    </button>
+    <div class="rail-list">
+    {
+      sections.map(({ id, label, children }) => (
+        <div class="rail-group" data-section={id}>
+          <a class="rail-top" href={`#${id}`}>{label}</a>
+          {children && (
+            <div class="rail-sub">
+              {children.map(([cid, clabel]) => <a href={`#${cid}`}>{clabel}</a>)}
+            </div>
+          )}
+        </div>
+      ))
+    }
+    </div>
   </nav>
 
   <article class="prose">
-    <p class="kicker"><span class="dot" aria-hidden="true"></span> Guide</p>
-    <h1>From a declaration to a statement.</h1>
-    <p class="lede">Zig 0.16.0.</p>
-    <Databases />
+    <h1 class="sr-only">Guide</h1>
 
-    <h2 id="target">Target</h2>
+    <h2 id="dialect">Dialect</h2>
     <p>
-      SQLite and Cloudflare D1 run the statement from <span class="mono">toSql</span>. The bound value stays in <span class="mono">params</span>.
+      Every function that renders SQL takes a dialect argument: <span class="mono">.sqlite</span> or <span class="mono">.postgres</span>.
     </p>
+    <DialectSwitch />
+    <DialectCode label="Dialect argument" copy={dialectArgCopy} />
 
     <h2 id="install">Install</h2>
+    <h3 id="fetch">Fetch the package</h3>
     <CodeBlock label="Shell" copy={fetchCommand} code={fetchCommandHtml} />
-    <p class="caption">The fetch pins the commit it resolves.</p>
+    <h3 id="build-zig">Add it to build.zig</h3>
     <CodeBlock label="build.zig" copy={buildZig} code={buildZigHtml} />
+    <h3 id="path-dependency">Use a local path</h3>
     <CodeBlock label="Path dependency" copy={pathDepCopy} code={pathDep} />
 
     <h2 id="declare">Declare</h2>
     <p>Each field is a column. <span class="mono">true</span> adds <span class="mono">IF NOT EXISTS</span>.</p>
-    <CodeBlock label="Users" copy={importsCopy} code={imports} />
-    <CodeBlock label="SQL" copy={createUsersCopy} code={createUsers} night />
+    <h3 id="tables">Tables</h3>
+    <DialectCode label="Users" copy={importsCopy} />
+    <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={createUsersCopy} code={createUsers} night /></ForDialect>
+    <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={createUsersPgCopy} code={createUsersPg} night /></ForDialect>
+    <h3 id="references">References</h3>
     <CodeBlock label="Posts" copy={postsTableCopy} code={postsTable} />
-    <CodeBlock label="Index" copy={indexDeclCopy} code={indexDecl} />
+    <h3 id="indexes">Indexes</h3>
+    <DialectCode label="Index" copy={indexDeclCopy} />
 
     <h2 id="query">Query</h2>
     <p><span class="mono">toSql</span> returns <span class="mono">sql</span> and <span class="mono">params</span>.</p>
-    <CodeBlock label="Select" copy={selectEmailCopy} code={selectEmail} />
-    <CodeBlock label="SQL" copy={selectEmailSqlCopy} code={selectEmailSql} night />
+    <h3 id="select">Select and filter</h3>
+    <DialectCode label="Select" copy={selectEmailCopy} />
+    <h3 id="rendered-sql">Rendered SQL</h3>
+    <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={selectEmailSqlCopy} code={selectEmailSql} night /></ForDialect>
+    <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={selectEmailSqlPgCopy} code={selectEmailSqlPg} night /></ForDialect>
 
     <h2 id="join">Join</h2>
     <p><span class="mono">join</span> and <span class="mono">leftJoin</span> take column pairs. Select only.</p>
-    <CodeBlock label="Join" copy={joinQueryCopy} code={joinQuery} />
+    <DialectCode label="Join" copy={joinQueryCopy} />
     <CodeBlock label="SQL" copy={joinSqlCopy} code={joinSql} night />
 
     <h2 id="migrate">Migrate</h2>
-    <p><span class="mono">applyMigrations</span> runs each tag once through your executor, then skips it.</p>
-    <CodeBlock label="Snapshot and apply" copy={migrationCopy} code={migration} />
+    <p>Diff each pair of snapshots into one migration. <span class="mono">applyMigrations</span> runs the tags in order through your executor, once each, and skips any it has already run.</p>
+    <DialectCode label="Snapshot and apply" copy={migrationCopy} />
 
     <h2 id="rules">Rules</h2>
     <div class="table-scroll">
@@ -120,27 +155,27 @@ const contracts = [
         <tbody>
           <tr>
             <td>Caller values</td>
-            <td>Bound parameters.</td>
+            <td>
+              <ForDialect dialect="sqlite">Bound parameters, written <span class="mono">?</span>.</ForDialect>
+              <ForDialect dialect="postgres">Bound parameters, written <span class="mono">$1</span>, <span class="mono">$2</span>, …</ForDialect>
+            </td>
           </tr>
           <tr>
             <td>Boolean columns</td>
-            <td>Stored as <span class="mono">INTEGER</span>.</td>
-          </tr>
-          <tr>
-            <td>Identifiers</td>
-            <td>Quoted.</td>
+            <td>
+              <ForDialect dialect="sqlite">Stored as <span class="mono">INTEGER</span>.</ForDialect>
+              <ForDialect dialect="postgres">Stored as <span class="mono">BOOLEAN</span>.</ForDialect>
+            </td>
           </tr>
           <tr>
             <td><span class="mono">IN</span> / <span class="mono">NOT IN</span></td>
-            <td>One <span class="mono">?</span> per value. An empty list returns <span class="mono">error.EmptyInList</span>.</td>
+            <td>
+              One <ForDialect dialect="sqlite"><span class="mono">?</span></ForDialect><ForDialect dialect="postgres">numbered placeholder</ForDialect> per value. An empty list returns <span class="mono">error.EmptyInList</span>.
+            </td>
           </tr>
           <tr>
             <td>Joins</td>
             <td><span class="mono">INNER JOIN</span> and <span class="mono">LEFT JOIN</span> on column equality. Select only.</td>
-          </tr>
-          <tr>
-            <td>Single-column primary key</td>
-            <td>A column flag. <span class="mono">createTable</span> text stays as the schema contract.</td>
           </tr>
           <tr>
             <td>Composite key</td>
@@ -151,42 +186,50 @@ const contracts = [
             <td>A <span class="mono">-- WARNING</span> comment. The library leaves the table in place.</td>
           </tr>
           <tr>
-            <td>Added column</td>
-            <td><span class="mono">ADD COLUMN</span>, including its reference when it has one.</td>
-          </tr>
-          <tr>
-            <td>Snapshot format</td>
-            <td><span class="mono">1</span>. A missing key field means an empty composite key.</td>
-          </tr>
-          <tr>
             <td>Apply</td>
             <td>One execution per tag, then skip. Tags live in <span class="mono">__zorm_migrations</span>.</td>
           </tr>
         </tbody>
       </table>
     </div>
-
-    <h2 id="build">Build</h2>
-    <p>From the moon workspace. Zig 0.16.0.</p>
-    <ul class="cmds">
-      {
-        commands.map(([command, detail]) => (
-          <li>
-            <code set:html={highlight(command, "shell")} />
-            <button class="copy" type="button" data-copy={command}>
-              Copy
-            </button>
-            <span>{detail}</span>
-          </li>
-        ))
-      }
-    </ul>
-
-    <h2 id="contracts">Contracts</h2>
-    <ul class="contracts">
-      {contracts.map(([href, label]) => (
-        <li><a href={href}>{label}</a></li>
-      ))}
-    </ul>
   </article>
 </Base>
+
+<script>
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".rail a")];
+  const byId = new Map(links.map((a) => [a.getAttribute("href")!.slice(1), a]));
+  const targets = [...byId.keys()].map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
+  const setActive = (id: string) => {
+    links.forEach((a) => a.removeAttribute("aria-current"));
+    const link = byId.get(id);
+    if (!link) return;
+    link.setAttribute("aria-current", "true");
+    const group = link.closest(".rail-group");
+    const top = group?.querySelector(".rail-top")?.textContent ?? "";
+    const label = document.querySelector("[data-rail-current]");
+    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${link.textContent}`;
+    document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
+  };
+  const update = () => {
+    let current = targets[0];
+    for (const el of targets) {
+      if (el.getBoundingClientRect().top <= 120) current = el;
+    }
+    if (current) setActive(current.id);
+  };
+  const rail = document.querySelector<HTMLElement>(".rail");
+  const toggle = document.querySelector<HTMLButtonElement>("[data-rail-toggle]");
+  const setRail = (open: boolean) => {
+    rail?.toggleAttribute("data-open", open);
+    toggle?.setAttribute("aria-expanded", String(open));
+  };
+  toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
+  links.forEach((a) => a.addEventListener("click", () => setRail(false)));
+  const header = document.querySelector<HTMLElement>(".top");
+  const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
+  measure();
+  window.addEventListener("resize", measure);
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("hashchange", update);
+  update();
+</script>

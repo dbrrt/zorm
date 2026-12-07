@@ -44,7 +44,7 @@ fn filter(alloc: Allocator) !usize {
     var rendered = try q.pick(&.{ users.id, users.email }).where(zorm.and_(&.{
         zorm.eq(users.email, .{ .text = "a@b.co" }),
         zorm.gte(users.age, .{ .int = 18 }),
-    })).toSql();
+    })).toSql(.sqlite);
     defer rendered.deinit(alloc);
     return rendered.sql.len + rendered.params.len;
 }
@@ -55,7 +55,7 @@ fn join(alloc: Allocator) !usize {
     var rendered = try q
         .pick(&.{ meal_slots.day_index, week_plans.id })
         .where(zorm.eq(meal_slots.plan_id, .{ .text = "w1" }))
-        .toSql();
+        .toSql(.sqlite);
     defer rendered.deinit(alloc);
     return rendered.sql.len + rendered.params.len;
 }
@@ -63,7 +63,7 @@ fn join(alloc: Allocator) !usize {
 fn membership(alloc: Allocator) !usize {
     var q = zorm.select(alloc, users);
     defer q.deinit();
-    var rendered = try q.pick(&.{users.email}).where(zorm.inList(users.email, &emails)).toSql();
+    var rendered = try q.pick(&.{users.email}).where(zorm.inList(users.email, &emails)).toSql(.sqlite);
     defer rendered.deinit(alloc);
     return rendered.sql.len + rendered.params.len;
 }
@@ -74,7 +74,7 @@ fn insertRow(alloc: Allocator) !usize {
     var rendered = try q.values(&.{
         zorm.set(users.email, .{ .text = "a@b.co" }),
         zorm.set(users.age, .{ .int = 18 }),
-    }).toSql();
+    }).toSql(.sqlite);
     defer rendered.deinit(alloc);
     return rendered.sql.len + rendered.params.len;
 }
@@ -85,19 +85,19 @@ fn pretest(alloc: Allocator) !void {
     var rendered = try q.pick(&.{ users.id, users.email }).where(zorm.and_(&.{
         zorm.eq(users.email, .{ .text = "a@b.co" }),
         zorm.gte(users.age, .{ .int = 18 }),
-    })).toSql();
+    })).toSql(.sqlite);
     defer rendered.deinit(alloc);
     try rejectLiteral(rendered.sql);
 
     var joined = zorm.select(alloc, meal_slots).join(week_plans, &.{.{ week_plans.id, meal_slots.plan_id }});
     defer joined.deinit();
-    var join_sql = try joined.where(zorm.eq(meal_slots.plan_id, .{ .text = "w1" })).toSql();
+    var join_sql = try joined.where(zorm.eq(meal_slots.plan_id, .{ .text = "w1" })).toSql(.sqlite);
     defer join_sql.deinit(alloc);
     try rejectLiteral(join_sql.sql);
 
     var row = zorm.insert(alloc, users);
     defer row.deinit();
-    var inserted = try row.values(&.{zorm.set(users.email, .{ .text = "a@b.co" })}).toSql();
+    var inserted = try row.values(&.{zorm.set(users.email, .{ .text = "a@b.co" })}).toSql(.sqlite);
     defer inserted.deinit(alloc);
     try rejectLiteral(inserted.sql);
 }

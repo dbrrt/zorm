@@ -8,14 +8,24 @@
 //! migration has run, so editing already-applied SQL never silently re-runs it.
 
 const std = @import("std");
+const Dialect = @import("dialect.zig").Dialect;
 
 pub const journal_table = "__zorm_migrations";
 
-pub const create_journal_sql =
-    "CREATE TABLE IF NOT EXISTS \"" ++ journal_table ++ "\" (\n" ++
-    "  \"tag\" TEXT PRIMARY KEY,\n" ++
-    "  \"applied_at\" INTEGER NOT NULL\n" ++
-    ");";
+/// The statement that creates the journal table. PostgreSQL uses BIGINT so a
+/// unix timestamp does not overflow in 2038.
+pub fn createJournalSql(dialect: Dialect) []const u8 {
+    return switch (dialect) {
+        .sqlite => "CREATE TABLE IF NOT EXISTS \"" ++ journal_table ++ "\" (\n" ++
+            "  \"tag\" TEXT PRIMARY KEY,\n" ++
+            "  \"applied_at\" INTEGER NOT NULL\n" ++
+            ");",
+        .postgres => "CREATE TABLE IF NOT EXISTS \"" ++ journal_table ++ "\" (\n" ++
+            "  \"tag\" TEXT PRIMARY KEY,\n" ++
+            "  \"applied_at\" BIGINT NOT NULL\n" ++
+            ");",
+    };
+}
 
 pub const Migration = struct {
     tag: []const u8,
@@ -56,8 +66,8 @@ pub const ApplyResult = struct {
 /// Apply every pending migration in order. Ensures the journal table exists,
 /// skips migrations already recorded, and records each one it runs.
 /// `now` is the unix-seconds timestamp recorded for newly applied migrations.
-pub fn apply(executor: Executor, migrations: []const Migration, now: i64) !ApplyResult {
-    try executor.exec(create_journal_sql);
+pub fn apply(executor: Executor, dialect: Dialect, migrations: []const Migration, now: i64) !ApplyResult {
+    try executor.exec(createJournalSql(dialect));
 
     var result: ApplyResult = .{ .applied = 0, .skipped = 0 };
     for (migrations) |m| {
@@ -136,16 +146,16 @@ test "apply runs pending migrations and is idempotent" {
         .{ .tag = "0002_add_email", .up_sql = "ALTER TABLE \"users\" ADD COLUMN \"email\" TEXT;" },
     };
 
-    const first = try apply(mem.executor(), &migrations, 1000);
+    const first = try apply(mem.executor(), .sqlite, &migrations, 1000);
     try std.testing.expectEqual(@as(usize, 2), first.applied);
     try std.testing.expectEqual(@as(usize, 0), first.skipped);
 
     // journal creation + 2 migration statements
     try std.testing.expectEqual(@as(usize, 3), mem.log.items.len);
-    try std.testing.expectEqualStrings(create_journal_sql, mem.log.items[0]);
+    try std.testing.expectEqualStrings(createJournalSql(.sqlite), mem.log.items[0]);
 
     // Re-running applies nothing new.
-    const second = try apply(mem.executor(), &migrations, 2000);
+    const second = try apply(mem.executor(), .sqlite, &migrations, 2000);
     try std.testing.expectEqual(@as(usize, 0), second.applied);
     try std.testing.expectEqual(@as(usize, 2), second.skipped);
 }
@@ -156,13 +166,25 @@ test "apply picks up a newly added migration" {
     defer mem.deinit();
 
     const v1 = [_]Migration{.{ .tag = "0001_init", .up_sql = "CREATE TABLE \"a\" (\"id\" INTEGER);" }};
-    _ = try apply(mem.executor(), &v1, 1000);
+    _ = try apply(mem.executor(), .sqlite, &v1, 1000);
 
     const v2 = [_]Migration{
         v1[0],
         .{ .tag = "0002_next", .up_sql = "CREATE TABLE \"b\" (\"id\" INTEGER);" },
     };
-    const r = try apply(mem.executor(), &v2, 2000);
+    const r = try apply(mem.executor(), .sqlite, &v2, 2000);
     try std.testing.expectEqual(@as(usize, 1), r.applied);
     try std.testing.expectEqual(@as(usize, 1), r.skipped);
+}
+
+test "postgres journal uses BIGINT and apply passes the dialect through" {
+    const alloc = std.testing.allocator;
+    try std.testing.expect(std.mem.indexOf(u8, createJournalSql(.postgres), "\"applied_at\" BIGINT NOT NULL") != null);
+    try std.testing.expect(std.mem.indexOf(u8, createJournalSql(.sqlite), "\"applied_at\" INTEGER NOT NULL") != null);
+
+    var mem = MemoryExecutor.init(alloc);
+    defer mem.deinit();
+    const migrations = [_]Migration{.{ .tag = "0001_init", .up_sql = "SELECT 1;" }};
+    _ = try apply(mem.executor(), .postgres, &migrations, 1);
+    try std.testing.expectEqualStrings(createJournalSql(.postgres), mem.log.items[0]);
 }

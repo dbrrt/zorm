@@ -4,6 +4,9 @@
 
 const std = @import("std");
 const schema = @import("schema.zig");
+const dialect_mod = @import("dialect.zig");
+
+const Dialect = dialect_mod.Dialect;
 
 const Column = schema.Column;
 const Default = schema.Default;
@@ -29,33 +32,29 @@ pub fn renderDefault(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, value: D
 
 /// Render the definition of a single column, e.g.
 /// `"email" TEXT NOT NULL UNIQUE DEFAULT 'x' REFERENCES "orgs"("id")`.
-pub fn renderColumn(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, col: Column) !void {
-    try buf.print(alloc, "\"{s}\" {s}", .{ col.name, col.sql_type.ddl() });
+pub fn renderColumn(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, col: Column) !void {
+    var default_buf: std.ArrayList(u8) = .empty;
+    defer default_buf.deinit(alloc);
+    if (col.default_value != .none) try renderDefault(&default_buf, alloc, col.default_value);
 
-    if (col.primary_key) {
-        try buf.appendSlice(alloc, " PRIMARY KEY");
-        if (col.auto_increment) try buf.appendSlice(alloc, " AUTOINCREMENT");
-    } else {
-        if (col.not_null) try buf.appendSlice(alloc, " NOT NULL");
-        if (col.is_unique) try buf.appendSlice(alloc, " UNIQUE");
-    }
-
-    if (col.default_value != .none) {
-        try buf.appendSlice(alloc, " DEFAULT ");
-        try renderDefault(buf, alloc, col.default_value);
-    }
-
-    if (col.foreign_key) |fk| {
-        try buf.print(alloc, " REFERENCES \"{s}\"(\"{s}\")", .{ fk.table, fk.column });
-        if (fk.on_delete != .no_action) {
-            try buf.print(alloc, " ON DELETE {s}", .{fk.on_delete.ddl()});
-        }
-    }
+    try dialect_mod.writeColumn(dialect, buf, alloc, .{
+        .name = col.name,
+        .sql_type = col.sql_type,
+        .is_boolean = col.is_boolean,
+        .not_null = col.not_null,
+        .primary_key = col.primary_key,
+        .auto_increment = col.auto_increment,
+        .unique = col.is_unique,
+        .default = if (col.default_value != .none) default_buf.items else null,
+        .ref_table = if (col.foreign_key) |fk| fk.table else null,
+        .ref_column = if (col.foreign_key) |fk| fk.column else "",
+        .on_delete = if (col.foreign_key) |fk| fk.on_delete.ddl() else "NO ACTION",
+    });
 }
 
 /// Generate a `CREATE TABLE` statement for a table value declared with
 /// `schema.table(...)`. Caller owns the returned slice.
-pub fn createTable(alloc: std.mem.Allocator, tbl: anytype, if_not_exists: bool) ![]u8 {
+pub fn createTable(alloc: std.mem.Allocator, tbl: anytype, dialect: Dialect, if_not_exists: bool) ![]u8 {
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(alloc);
 
@@ -66,7 +65,7 @@ pub fn createTable(alloc: std.mem.Allocator, tbl: anytype, if_not_exists: bool) 
     const fields = @typeInfo(@TypeOf(tbl)).@"struct".fields;
     inline for (fields, 0..) |field, i| {
         try buf.appendSlice(alloc, "  ");
-        try renderColumn(&buf, alloc, @field(tbl, field.name));
+        try renderColumn(&buf, alloc, dialect, @field(tbl, field.name));
         if (i + 1 < fields.len) try buf.appendSlice(alloc, ",");
         try buf.append(alloc, '\n');
     }
@@ -79,7 +78,7 @@ pub fn createTable(alloc: std.mem.Allocator, tbl: anytype, if_not_exists: bool) 
 /// `createTable` is unchanged. A column already marked `primaryKey` or
 /// `autoIncrement`, or a key that does not belong to this table, returns
 /// `error.CompositeKeyConflict` and no statement. Caller owns the returned slice.
-pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.PrimaryKey, if_not_exists: bool) ![]u8 {
+pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.PrimaryKey, dialect: Dialect, if_not_exists: bool) ![]u8 {
     const table_name = schema.nameOf(tbl);
     if (!std.mem.eql(u8, key.table, table_name) or key.columns.len < 2) return error.CompositeKeyConflict;
     for (key.columns) |col| {
@@ -100,7 +99,7 @@ pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.Pr
 
     inline for (fields) |field| {
         try buf.appendSlice(alloc, "  ");
-        try renderColumn(&buf, alloc, @field(tbl, field.name));
+        try renderColumn(&buf, alloc, dialect, @field(tbl, field.name));
         try buf.appendSlice(alloc, ",\n");
     }
     try buf.appendSlice(alloc, "  PRIMARY KEY (");
@@ -115,7 +114,8 @@ pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.Pr
 
 /// Generate a `CREATE [UNIQUE] INDEX` statement for an `Index`. Caller owns
 /// the returned slice.
-pub fn createIndex(alloc: std.mem.Allocator, idx: Index, if_not_exists: bool) ![]u8 {
+pub fn createIndex(alloc: std.mem.Allocator, idx: Index, dialect: Dialect, if_not_exists: bool) ![]u8 {
+    _ = dialect; // the statement is the same in every dialect
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(alloc);
 
@@ -141,14 +141,14 @@ test "createIndex renders unique and composite indexes" {
         name: Column = schema.text(),
     });
 
-    const uq = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), true);
+    const uq = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .sqlite, true);
     defer alloc.free(uq);
     try std.testing.expectEqualStrings(
         "CREATE UNIQUE INDEX IF NOT EXISTS \"users_by_email\" ON \"users\" (\"email\");",
         uq,
     );
 
-    const composite = try createIndex(alloc, schema.index("users_name_email", users, &.{ users.name, users.email }), false);
+    const composite = try createIndex(alloc, schema.index("users_name_email", users, &.{ users.name, users.email }), .sqlite, false);
     defer alloc.free(composite);
     try std.testing.expectEqualStrings(
         "CREATE INDEX \"users_name_email\" ON \"users\" (\"name\", \"email\");",
@@ -165,7 +165,7 @@ test "createTable renders columns, keys and constraints" {
         bio: Column = schema.text(),
     });
 
-    const sql = try createTable(alloc, users, true);
+    const sql = try createTable(alloc, users, .sqlite, true);
     defer alloc.free(sql);
 
     const expected =
@@ -191,7 +191,7 @@ test "createTableWithKey renders the composite key after the columns" {
         calendar_completions.completion_key,
     });
 
-    const sql = try createTableWithKey(alloc, calendar_completions, key, false);
+    const sql = try createTableWithKey(alloc, calendar_completions, key, .sqlite, false);
     defer alloc.free(sql);
 
     const expected =
@@ -211,7 +211,7 @@ test "composite key order is the caller's list" {
         calendar_completions.account_id,
     });
 
-    const sql = try createTableWithKey(alloc, calendar_completions, key, false);
+    const sql = try createTableWithKey(alloc, calendar_completions, key, .sqlite, false);
     defer alloc.free(sql);
     try std.testing.expect(std.mem.indexOf(u8, sql, "PRIMARY KEY (\"completion_key\", \"account_id\")") != null);
 }
@@ -223,7 +223,7 @@ test "composite key rejects a single-column primary key" {
         completion_key: Column = schema.text().notNull(),
     });
     const key = schema.primaryKey(keyed, &.{ keyed.account_id, keyed.completion_key });
-    try std.testing.expectError(error.CompositeKeyConflict, createTableWithKey(alloc, keyed, key, false));
+    try std.testing.expectError(error.CompositeKeyConflict, createTableWithKey(alloc, keyed, key, .sqlite, false));
 }
 
 test "composite key rejects autoincrement" {
@@ -233,7 +233,7 @@ test "composite key rejects autoincrement" {
         completion_key: Column = schema.text().notNull(),
     });
     const key = schema.primaryKey(keyed, &.{ keyed.account_id, keyed.completion_key });
-    try std.testing.expectError(error.CompositeKeyConflict, createTableWithKey(alloc, keyed, key, false));
+    try std.testing.expectError(error.CompositeKeyConflict, createTableWithKey(alloc, keyed, key, .sqlite, false));
 }
 
 test "createTable renders real, blob, and a restrict reference" {
@@ -245,7 +245,7 @@ test "createTable renders real, blob, and a restrict reference" {
         owner: Column = schema.integer().references("users", "id").onDelete(.restrict),
     });
 
-    const sql = try createTable(alloc, items, false);
+    const sql = try createTable(alloc, items, .sqlite, false);
     defer alloc.free(sql);
 
     const expected =
@@ -264,4 +264,34 @@ test "text default is quoted and escaped" {
     defer buf.deinit(alloc);
     try renderDefault(&buf, alloc, .{ .text = "O'Brien" });
     try std.testing.expectEqualStrings("'O''Brien'", buf.items);
+}
+
+test "postgres create table uses identity, BOOLEAN, DOUBLE PRECISION and BYTEA" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        email: Column = schema.text().notNull().unique(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 1 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .postgres, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS \"items\" (\n" ++
+            "  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n" ++
+            "  \"email\" TEXT NOT NULL UNIQUE,\n" ++
+            "  \"active\" BOOLEAN NOT NULL DEFAULT TRUE,\n" ++
+            "  \"score\" DOUBLE PRECISION,\n" ++
+            "  \"raw\" BYTEA,\n" ++
+            "  \"owner_id\" INTEGER REFERENCES \"users\"(\"id\") ON DELETE CASCADE\n" ++
+            ");",
+        sql,
+    );
+
+    const lite = try createTable(alloc, items, .sqlite, false);
+    defer alloc.free(lite);
+    try std.testing.expect(std.mem.indexOf(u8, lite, "\"active\" INTEGER NOT NULL DEFAULT 1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, lite, "AUTOINCREMENT") != null);
 }

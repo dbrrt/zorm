@@ -1,0 +1,21 @@
+---
+import CodeBlock from "./CodeBlock.astro";
+import ForDialect from "./ForDialect.astro";
+import { highlight } from "../lib/highlight";
+
+interface Props {
+  label: string;
+  /** Zig source written for `.sqlite`. The PostgreSQL variant swaps the dialect argument. */
+  copy: string;
+}
+
+const { label, copy } = Astro.props;
+const postgres = copy.replaceAll(".sqlite", ".postgres");
+---
+
+<ForDialect dialect="sqlite">
+  <CodeBlock label={label} copy={copy} code={highlight(copy, "zig")} />
+</ForDialect>
+<ForDialect dialect="postgres">
+  <CodeBlock label={label} copy={postgres} code={highlight(postgres, "zig")} />
+</ForDialect>

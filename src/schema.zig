@@ -82,6 +82,8 @@ pub const Column = struct {
     primary_key: bool = false,
     auto_increment: bool = false,
     is_unique: bool = false,
+    /// Set by `boolean()`. SQLite stores it as INTEGER; PostgreSQL as BOOLEAN.
+    is_boolean: bool = false,
     default_value: Default = .none,
     foreign_key: ?ForeignKey = null,
 
@@ -200,7 +202,7 @@ pub fn blob() Column {
 
 /// SQLite has no native boolean; it is stored as INTEGER 0/1.
 pub fn boolean() Column {
-    return .{ .sql_type = .integer };
+    return .{ .sql_type = .integer, .is_boolean = true };
 }
 
 /// Declare a table. `Schema` is a struct type whose fields are `Column`s with
