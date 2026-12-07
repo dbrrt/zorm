@@ -1,0 +1,32 @@
+---
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import FileExplorer, { type ExplorerFile } from "../components/FileExplorer.astro";
+import Base from "../layouts/Base.astro";
+
+// The files shown here are the real example. Nothing is copied by hand.
+const dir = resolve(process.cwd(), "../../examples/notes");
+const names = ["main.zig", "schema.zig", "sqlite.zig", "output.txt", "README.md"];
+const files: ExplorerFile[] = names.map((name) => ({
+  path: name,
+  content: readFileSync(resolve(dir, name), "utf8").trimEnd(),
+}));
+const command = "zig build example";
+---
+
+<Base
+  title="Demo — zorm"
+  description="A notes app on a real SQLite file: open a connection, diff two schemas into migrations, apply them, then query."
+  mainClass="wrap demo"
+>
+  <h1>A real database, end to end.</h1>
+  <p class="lede">
+    Open a SQLite connection, diff two declared schemas into two migrations, apply them, then insert and select.
+  </p>
+  <div class="terminal">
+    <span class="term-label">Shell</span>
+    <code><span class="kw">zig</span> <span class="fn">build</span> example</code>
+    <button class="copy" type="button" data-copy={command}>Copy</button>
+  </div>
+  <FileExplorer root="examples/notes" files={files} open="main.zig" />
+</Base>

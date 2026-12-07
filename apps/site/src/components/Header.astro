@@ -3,8 +3,7 @@ import { isCurrent, url } from "../lib/url";
 
 const home = isCurrent(Astro.url.pathname);
 const guide = isCurrent(Astro.url.pathname, "guide/");
-const recipes = home ? "#recipes" : url("#recipes");
-const benchmarks = home ? "#benchmarks" : url("#benchmarks");
+const install = home ? "#install" : url("#install");
 ---
 
 <header class="top">
@@ -15,10 +14,8 @@ const benchmarks = home ? "#benchmarks" : url("#benchmarks");
     </a>
     <div class="top-right">
       <nav class="nav" id="site-nav" aria-label="Primary">
-        <a href="#install">Install</a>
-        <a href={recipes}>Recipes</a>
-        <a href={benchmarks}>Benchmarks</a>
-        <a href={url("guide/")} aria-current={guide ? "page" : undefined}>Guide</a>
+        <a href={install}>Install</a>
+        <a href={url("guide/")} aria-current={guide ? "page" : undefined}>Docs</a>
         <a class="button button-small" href="https://github.com/dbrrt/zorm">GitHub</a>
       </nav>
 

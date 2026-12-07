@@ -116,7 +116,7 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     <CodeBlock label="Path dependency" copy={pathDepCopy} code={pathDep} />
 
     <h2 id="declare">Declare</h2>
-    <p>Each field is a column. <span class="mono">true</span> adds <span class="mono">IF NOT EXISTS</span>.</p>
+    <p>Each field is a column. <span class="mono">true</span> adds <span class="mono kw">IF NOT EXISTS</span>.</p>
     <h3 id="tables">Tables</h3>
     <DialectCode label="Users" copy={importsCopy} />
     <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={createUsersCopy} code={createUsers} night /></ForDialect>
@@ -163,19 +163,19 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
           <tr>
             <td>Boolean columns</td>
             <td>
-              <ForDialect dialect="sqlite">Stored as <span class="mono">INTEGER</span>.</ForDialect>
-              <ForDialect dialect="postgres">Stored as <span class="mono">BOOLEAN</span>.</ForDialect>
+              <ForDialect dialect="sqlite">Stored as <span class="mono kw">INTEGER</span>.</ForDialect>
+              <ForDialect dialect="postgres">Stored as <span class="mono kw">BOOLEAN</span>.</ForDialect>
             </td>
           </tr>
           <tr>
-            <td><span class="mono">IN</span> / <span class="mono">NOT IN</span></td>
+            <td><span class="mono kw">IN</span> / <span class="mono kw">NOT IN</span></td>
             <td>
               One <ForDialect dialect="sqlite"><span class="mono">?</span></ForDialect><ForDialect dialect="postgres">numbered placeholder</ForDialect> per value. An empty list returns <span class="mono">error.EmptyInList</span>.
             </td>
           </tr>
           <tr>
             <td>Joins</td>
-            <td><span class="mono">INNER JOIN</span> and <span class="mono">LEFT JOIN</span> on column equality. Select only.</td>
+            <td><span class="mono kw">INNER JOIN</span> and <span class="mono kw">LEFT JOIN</span> on column equality. Select only.</td>
           </tr>
           <tr>
             <td>Composite key</td>

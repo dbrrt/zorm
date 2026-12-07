@@ -1,0 +1,175 @@
+---
+import CodeBlock from "../components/CodeBlock.astro";
+import Base from "../layouts/Base.astro";
+import { highlight } from "../lib/highlight";
+import { url } from "../lib/url";
+
+const sections: { id: string; label: string }[] = [
+  { id: "to-sql", label: "toSql" },
+  { id: "parameters", label: "Parameters" },
+  { id: "dialects", label: "Dialects and targets" },
+  { id: "warnings", label: "Migration warnings" },
+];
+
+const renderedCopy = `var rendered = try query
+    .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+    .toSql(.sqlite);
+defer rendered.deinit(allocator);
+
+// rendered.sql    SELECT * FROM "users" WHERE "email" = ?
+// rendered.params .{ .text = "a@b.co" }
+try driver.run(rendered.sql, rendered.params);`;
+
+const executorCopy = `const report = try zorm.applyMigrations(
+    executor, .sqlite, &migrations, now,
+);
+// report.applied, report.skipped`;
+
+const paramsSqliteCopy = `SELECT * FROM "users" WHERE "id" IN (?, ?, ?)`;
+const paramsPgCopy = `SELECT * FROM "users" WHERE "id" IN ($1, $2, $3)`;
+
+const warningSqliteCopy = `-- WARNING: column "users"."email" changed; SQLite needs a table rebuild — review manually.`;
+const warningPgCopy = `-- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.`;
+
+const rendered = highlight(renderedCopy, "zig");
+const executor = highlight(executorCopy, "zig");
+const paramsSqlite = highlight(paramsSqliteCopy, "sql");
+const paramsPg = highlight(paramsPgCopy, "sql");
+const warningSqlite = highlight(warningSqliteCopy, "sql");
+const warningPg = highlight(warningPgCopy, "sql");
+---
+
+<Base
+  title="Reference — zorm"
+  description="What toSql returns, how parameters are bound, how each dialect differs, and what a migration warning means."
+  mainClass="wrap guide"
+>
+  <nav class="rail" aria-label="On this page">
+    <button class="rail-toggle" type="button" aria-expanded="false" data-rail-toggle>
+      <span class="rail-kicker">On this page</span>
+      <span class="rail-current" data-rail-current>toSql</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+    </button>
+    <div class="rail-list">
+      {
+        sections.map(({ id, label }) => (
+          <div class="rail-group" data-section={id}>
+            <a class="rail-top" href={`#${id}`}>{label}</a>
+          </div>
+        ))
+      }
+      <div class="rail-group">
+        <a class="rail-top" href={url("guide/")}>← Guide</a>
+      </div>
+    </div>
+  </nav>
+
+  <article class="prose">
+    <h1 class="sr-only">Reference</h1>
+
+    <h2 id="to-sql">toSql</h2>
+    <p>
+      A builder renders to a <span class="mono">Rendered</span> value with two fields: <span class="mono">sql</span>, the statement text, and <span class="mono">params</span>, the values bound to it, in order. zorm never opens a connection. You pass both to your own driver.
+    </p>
+    <CodeBlock label="Render and run" copy={renderedCopy} code={rendered} />
+    <p>
+      <span class="mono">Rendered</span> owns both slices. Free them with <span class="mono">deinit</span> and the allocator you built the query with. <span class="mono">select</span>, <span class="mono">insert</span>, <span class="mono">update</span> and delete builders all end in <span class="mono">toSql</span>.
+    </p>
+    <p>
+      Migrations follow the same split. <span class="mono">generateMigration</span> returns text. <span class="mono">applyMigrations</span> sends it through an executor you supply, once per tag, and records each tag in <span class="mono">__zorm_migrations</span>.
+    </p>
+    <CodeBlock label="Apply" copy={executorCopy} code={executor} />
+    <p>See <a href={url("guide/#rendered-sql")}>Rendered SQL</a> and <a href={url("guide/#migrate")}>Migrate</a> in the guide.</p>
+
+    <h2 id="parameters">Parameters</h2>
+    <p>
+      A caller value is never written into the statement text. It becomes a placeholder, and the value goes into <span class="mono">params</span>. A value can be <span class="mono">nul</span>, <span class="mono">int</span>, <span class="mono">real</span>, <span class="mono">text</span>, <span class="mono">blob</span> or <span class="mono">boolean</span>.
+    </p>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th scope="col">Dialect</th><th scope="col">Placeholder</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>SQLite and D1</td><td><span class="mono">?</span> for every value</td></tr>
+          <tr><td>PostgreSQL</td><td><span class="mono">$1</span>, <span class="mono">$2</span>, … numbered in order</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      <span class="mono kw">IN</span> and <span class="mono kw">NOT IN</span> take one placeholder per value. An empty list returns <span class="mono">error.EmptyInList</span> instead of invalid SQL.
+    </p>
+    <CodeBlock label="SQL · SQLite" copy={paramsSqliteCopy} code={paramsSqlite} night />
+    <CodeBlock label="SQL · PostgreSQL" copy={paramsPgCopy} code={paramsPg} night />
+
+    <h2 id="dialects">Dialects and targets</h2>
+    <p>
+      Every render function takes a dialect: <span class="mono">.sqlite</span>, which covers SQLite and Cloudflare D1, or <span class="mono">.postgres</span>. The declaration stays the same. Only the text changes.
+    </p>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th scope="col">Difference</th><th scope="col">SQLite and D1</th><th scope="col">PostgreSQL</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Placeholders</td><td><span class="mono">?</span></td><td><span class="mono">$1</span>, <span class="mono">$2</span>, …</td></tr>
+          <tr><td>Boolean column</td><td><span class="mono kw">INTEGER</span></td><td><span class="mono kw">BOOLEAN</span></td></tr>
+          <tr><td>Auto-increment key</td><td><span class="mono kw">AUTOINCREMENT</span></td><td><span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span></td></tr>
+          <tr><td>Identifiers</td><td colspan="2">Always double-quoted</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      The module compiles for the host and for freestanding <span class="mono">wasm32</span>, so it runs in a Worker next to D1. The wasm32 build step compiles an object that imports zorm. It does not run the tests.
+    </p>
+
+    <h2 id="warnings">Migration warnings</h2>
+    <p>
+      The diff adds a column, key or index when it can do so safely. A column change, a composite-key change or a foreign-key change cannot be done blindly, so the migration gets a <span class="mono">-- WARNING</span> comment in place of a statement. The library leaves the table as it is. It does not generate a table rebuild.
+    </p>
+    <CodeBlock label="SQL · SQLite" copy={warningSqliteCopy} code={warningSqlite} night />
+    <CodeBlock label="SQL · PostgreSQL" copy={warningPgCopy} code={warningPg} night />
+    <p>
+      Search each generated migration for <span class="mono">-- WARNING</span> before you apply it. Write the rebuild or the <span class="mono kw">ALTER TABLE</span> by hand, below the comment, then apply the tag as usual.
+    </p>
+  </article>
+</Base>
+
+<script>
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".rail a")];
+  const byId = new Map(links.map((a) => [a.getAttribute("href")!.slice(1), a]));
+  const targets = [...byId.keys()].map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
+  const setActive = (id: string) => {
+    links.forEach((a) => a.removeAttribute("aria-current"));
+    const link = byId.get(id);
+    if (!link) return;
+    link.setAttribute("aria-current", "true");
+    const group = link.closest(".rail-group");
+    const top = group?.querySelector(".rail-top")?.textContent ?? "";
+    const label = document.querySelector("[data-rail-current]");
+    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${link.textContent}`;
+    document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
+  };
+  const update = () => {
+    let current = targets[0];
+    for (const el of targets) {
+      if (el.getBoundingClientRect().top <= 120) current = el;
+    }
+    if (current) setActive(current.id);
+  };
+  const rail = document.querySelector<HTMLElement>(".rail");
+  const toggle = document.querySelector<HTMLButtonElement>("[data-rail-toggle]");
+  const setRail = (open: boolean) => {
+    rail?.toggleAttribute("data-open", open);
+    toggle?.setAttribute("aria-expanded", String(open));
+  };
+  toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
+  links.forEach((a) => a.addEventListener("click", () => setRail(false)));
+  const header = document.querySelector<HTMLElement>(".top");
+  const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
+  measure();
+  window.addEventListener("resize", measure);
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("hashchange", update);
+  update();
+</script>

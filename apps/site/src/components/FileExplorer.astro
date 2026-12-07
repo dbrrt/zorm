@@ -1,0 +1,86 @@
+---
+import { highlight } from "../lib/highlight";
+
+export interface ExplorerFile {
+  /** Path shown in the tree, relative to the explorer root. */
+  path: string;
+  content: string;
+}
+
+interface Props {
+  root: string;
+  files: ExplorerFile[];
+  open?: string;
+}
+
+const { root, files, open = files[0]?.path } = Astro.props;
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function render(path: string, content: string): string {
+  if (path.endsWith(".zig")) return highlight(content, "zig");
+  if (path.endsWith(".sql")) return highlight(content, "sql");
+  return escapeHtml(content);
+}
+
+// Group by folder. Files at the root come first.
+const folders = new Map<string, { file: ExplorerFile; index: number; name: string }[]>();
+files.forEach((file, index) => {
+  const parts = file.path.split("/");
+  const name = parts.pop()!;
+  const folder = parts.join("/");
+  if (!folders.has(folder)) folders.set(folder, []);
+  folders.get(folder)!.push({ file, index, name });
+});
+const groups = [...folders.entries()].sort(([a], [b]) => a.length - b.length);
+
+const rules = files
+  .map((_, i) => `.fx:has(#fx-${i}:checked) .fx-pane-${i} { display: block; }`)
+  .join("\n");
+---
+
+<div class="fx">
+  <style is:inline set:html={rules} />
+  <nav class="fx-tree" aria-label="Files">
+    <p class="fx-root">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+      {root}
+    </p>
+    <div class="fx-files" role="radiogroup" aria-label="Open a file">
+      {
+        groups.map(([folder, entries]) => (
+          <>
+            {folder && (
+              <p class="fx-folder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                {folder}
+              </p>
+            )}
+            {entries.map(({ file, index, name }) => (
+              <label class:list={["fx-file", { nested: !!folder }]}>
+                <input type="radio" name="fx" id={`fx-${index}`} checked={file.path === open} />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>
+                <span>{name}</span>
+              </label>
+            ))}
+          </>
+        ))
+      }
+    </div>
+  </nav>
+  <div class="fx-view">
+    {
+      files.map((file, index) => (
+        <section class={`fx-pane fx-pane-${index}`} aria-label={file.path}>
+          <header class="fx-head">
+            <span class="fx-path">{root}/{file.path}</span>
+            <button class="copy" type="button" data-copy={file.content}>Copy</button>
+          </header>
+          <pre><code set:html={render(file.path, file.content)} /></pre>
+        </section>
+      ))
+    }
+  </div>
+</div>
