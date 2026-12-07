@@ -11,7 +11,7 @@ interface Props {
 }
 
 const { title, description, mainClass } = Astro.props;
-const favicon = url("mark.svg");
+const favicon = url("favicon.png");
 ---
 
 <!doctype html>
@@ -23,7 +23,7 @@ const favicon = url("mark.svg");
     <meta name="description" content={description} />
     <link rel="canonical" href={Astro.url} />
     <meta name="theme-color" content="#ffffff" />
-    <link rel="icon" href={favicon} type="image/svg+xml" />
+    <link rel="icon" href={favicon} type="image/png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

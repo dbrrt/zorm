@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="apps/site/public/logo.svg" alt="zorm" width="480">
+  <img src="apps/site/public/logo.png" alt="zorm" width="480">
 </h1>
 
 <p align="center">
