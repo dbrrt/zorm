@@ -100,8 +100,9 @@ html[data-theme="dark"] {
   --docsearch-container-background: rgba(9, 10, 17, 0.8);
   --docsearch-modal-background: #15172a;
   --docsearch-modal-shadow: inset 1px 1px 0 0 #2c2e40, 0 3px 8px 0 #000309;
-  --docsearch-searchbox-background: #090a11;
-  --docsearch-searchbox-focus-background: #000;
+  --docsearch-searchbox-background: linear-gradient(180deg, #2a2e44, #222636);
+  --docsearch-searchbox-focus-background: linear-gradient(180deg, #32364c, #262a3e);
+  --docsearch-searchbox-shadow: none;
   --docsearch-hit-color: #bec3c9;
   --docsearch-hit-shadow: none;
   --docsearch-hit-background: #090a11;
@@ -1704,6 +1705,22 @@ html[data-dialect="adx"] .dialect-matrix td:nth-child(11) { display: table-cell;
 
 /* Header: desktop row, mobile burger */
 .top-right { display: flex; align-items: center; gap: 1rem; }
+html:root {
+  --docsearch-searchbox-focus-background: linear-gradient(180deg, #fbfcfd, #e8edf2);
+  --docsearch-searchbox-shadow: none;
+}
+html[data-theme="dark"]:root {
+  --docsearch-searchbox-background: linear-gradient(180deg, #2a2e44, #222636);
+  --docsearch-searchbox-focus-background: linear-gradient(180deg, #32364c, #262a3e);
+  --docsearch-searchbox-shadow: none;
+}
+.DocSearch-Form,
+.DocSearch-Input,
+.DocSearch-Input:focus,
+.DocSearch-Input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 #docsearch { display: flex; align-items: center; }
 .burger {
   display: none;

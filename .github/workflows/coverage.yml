@@ -41,7 +41,22 @@ jobs:
 
           summary = max(reports, key=lambda path: int(load(path).get("total_lines") or 0))
           data = load(summary)
-          percent = round(float(str(data["percent_covered"]).rstrip("%")))
+          files = [
+              item for item in data.get("files") or []
+              if "/src/" in str(item.get("file", "")) or str(item.get("file", "")).startswith("src")
+          ]
+          if files:
+              covered = sum(int(item.get("covered_lines") or 0) for item in files)
+              total = sum(int(item.get("total_lines") or 0) for item in files)
+          else:
+              covered = int(data.get("covered_lines") or 0)
+              total = int(data.get("total_lines") or 0)
+          if total == 0 or covered == 0:
+              raise SystemExit(
+                  f"kcov reported no covered lines in {summary} "
+                  f"({covered}/{total}, files={len(files)})"
+              )
+          percent = round(100 * covered / total)
           if percent >= 90:
               color = "brightgreen"
           elif percent >= 75:
