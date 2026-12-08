@@ -1,0 +1,71 @@
+name: Coverage
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - .github/coverage.json
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: true
+
+      - name: Install kcov
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends kcov
+
+      - name: Run tests under kcov
+        run: zig build coverage
+
+      - name: Write the coverage badge
+        run: |
+          python3 << 'PY'
+          import json
+          from pathlib import Path
+
+          reports = list(Path("kcov-output").rglob("coverage.json"))
+          if not reports:
+              raise SystemExit("kcov wrote no coverage.json")
+
+          def load(path):
+              return json.loads(path.read_text())
+
+          summary = max(reports, key=lambda path: int(load(path).get("total_lines") or 0))
+          data = load(summary)
+          percent = round(float(str(data["percent_covered"]).rstrip("%")))
+          if percent >= 90:
+              color = "brightgreen"
+          elif percent >= 75:
+              color = "yellow"
+          elif percent >= 60:
+              color = "orange"
+          else:
+              color = "red"
+          badge = {
+              "schemaVersion": 1,
+              "label": "coverage",
+              "message": f"{percent}%",
+              "color": color,
+          }
+          Path(".github/coverage.json").write_text(json.dumps(badge, indent=2) + "\n")
+          print(f"coverage {percent}% from {summary}")
+          PY
+
+      - name: Publish the badge
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/coverage.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Update the coverage badge"
+          git push

@@ -1,9 +1,17 @@
 ---
 import { databases } from "../lib/logos";
 
-const options = [
+const options: { value: string; label: string; icon: string; viewBox?: string }[] = [
   { value: "sqlite", label: "SQLite", icon: databases.find((db) => db.id === "sqlite")!.path },
   { value: "postgres", label: "PostgreSQL", icon: databases.find((db) => db.id === "postgresql")!.path },
+  { value: "mysql", label: "MySQL", icon: databases.find((db) => db.id === "mysql")!.path },
+  { value: "mariadb", label: "MariaDB", icon: databases.find((db) => db.id === "mariadb")!.path },
+  { value: "oracle", label: "Oracle", icon: databases.find((db) => db.id === "oracle")!.path },
+  { value: "clickhouse", label: "ClickHouse", icon: databases.find((db) => db.id === "clickhouse")!.path },
+  { value: "db2", label: "Db2", icon: databases.find((db) => db.id === "db2")!.path, viewBox: "0 0 32 32" },
+  { value: "bigquery", label: "BigQuery", icon: databases.find((db) => db.id === "bigquery")!.path },
+  { value: "cosmos", label: "Cosmos", icon: databases.find((db) => db.id === "cosmos")!.path, viewBox: "0 0 128 128" },
+  { value: "adx", label: "ADX", icon: databases.find((db) => db.id === "adx")!.path },
 ];
 ---
 
@@ -12,7 +20,7 @@ const options = [
     options.map((option, index) => (
       <label class="dialect-opt">
         <input type="radio" name="dialect" value={option.value} checked={index === 0} />
-        <svg class="dialect-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <svg class="dialect-icon" viewBox={option.viewBox ?? "0 0 24 24"} aria-hidden="true">
           <path fill="currentColor" d={option.icon} />
         </svg>
         <span>{option.label}</span>

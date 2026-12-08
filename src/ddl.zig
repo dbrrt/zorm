@@ -55,12 +55,17 @@ pub fn renderColumn(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: 
 /// Generate a `CREATE TABLE` statement for a table value declared with
 /// `schema.table(...)`. Caller owns the returned slice.
 pub fn createTable(alloc: std.mem.Allocator, tbl: anytype, dialect: Dialect, if_not_exists: bool) ![]u8 {
+    // The Cosmos SQL API cannot create a container.
+    if (dialect == .cosmos) return error.SchemaUnsupported;
+    if (dialect == .adx) return createAdxTable(alloc, tbl);
+
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(alloc);
 
     try buf.appendSlice(alloc, "CREATE TABLE ");
     if (if_not_exists) try buf.appendSlice(alloc, "IF NOT EXISTS ");
-    try buf.print(alloc, "\"{s}\" (\n", .{schema.nameOf(tbl)});
+    try dialect.writeIdent(&buf, alloc, schema.nameOf(tbl));
+    try buf.appendSlice(alloc, " (\n");
 
     const fields = @typeInfo(@TypeOf(tbl)).@"struct".fields;
     inline for (fields, 0..) |field, i| {
@@ -69,8 +74,33 @@ pub fn createTable(alloc: std.mem.Allocator, tbl: anytype, dialect: Dialect, if_
         if (i + 1 < fields.len) try buf.appendSlice(alloc, ",");
         try buf.append(alloc, '\n');
     }
-    try buf.appendSlice(alloc, ");");
+    var order: std.ArrayList([]const u8) = .empty;
+    defer order.deinit(alloc);
+    if (dialect == .clickhouse or dialect == .bigquery) {
+        inline for (fields) |field| {
+            const col = @field(tbl, field.name);
+            if (col.primary_key) try order.append(alloc, col.name);
+        }
+    }
+    try dialect.writeCreateTableEnd(&buf, alloc, order.items, false);
 
+    return buf.toOwnedSlice(alloc);
+}
+
+/// `.create table` already succeeds when the table exists, so this omits
+/// `IF NOT EXISTS`. Columns are `name:type` only.
+fn createAdxTable(alloc: std.mem.Allocator, tbl: anytype) ![]u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    errdefer buf.deinit(alloc);
+    try buf.appendSlice(alloc, ".create table ");
+    try Dialect.adx.writeIdent(&buf, alloc, schema.nameOf(tbl));
+    try buf.appendSlice(alloc, " (");
+    const fields = @typeInfo(@TypeOf(tbl)).@"struct".fields;
+    inline for (fields, 0..) |field, i| {
+        if (i > 0) try buf.appendSlice(alloc, ", ");
+        try renderColumn(&buf, alloc, .adx, @field(tbl, field.name));
+    }
+    try buf.append(alloc, ')');
     return buf.toOwnedSlice(alloc);
 }
 
@@ -89,13 +119,16 @@ pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.Pr
         const col = @field(tbl, field.name);
         if (col.primary_key or col.auto_increment) return error.CompositeKeyConflict;
     }
+    // Neither target has a table-level PRIMARY KEY in the statement zorm writes.
+    if (dialect == .cosmos or dialect == .adx) return error.SchemaUnsupported;
 
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(alloc);
 
     try buf.appendSlice(alloc, "CREATE TABLE ");
     if (if_not_exists) try buf.appendSlice(alloc, "IF NOT EXISTS ");
-    try buf.print(alloc, "\"{s}\" (\n", .{table_name});
+    try dialect.writeIdent(&buf, alloc, table_name);
+    try buf.appendSlice(alloc, " (\n");
 
     inline for (fields) |field| {
         try buf.appendSlice(alloc, "  ");
@@ -105,9 +138,17 @@ pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.Pr
     try buf.appendSlice(alloc, "  PRIMARY KEY (");
     for (key.columns, 0..) |col, i| {
         if (i > 0) try buf.appendSlice(alloc, ", ");
-        try buf.print(alloc, "\"{s}\"", .{col.name});
+        try dialect.writeIdent(&buf, alloc, col.name);
     }
-    try buf.appendSlice(alloc, ")\n);");
+    try buf.appendSlice(alloc, ")");
+    if (dialect == .bigquery) try buf.appendSlice(alloc, " NOT ENFORCED");
+    try buf.append(alloc, '\n');
+    var order: std.ArrayList([]const u8) = .empty;
+    defer order.deinit(alloc);
+    if (dialect == .clickhouse) {
+        for (key.columns) |col| try order.append(alloc, col.name);
+    }
+    try dialect.writeCreateTableEnd(&buf, alloc, order.items, false);
 
     return buf.toOwnedSlice(alloc);
 }
@@ -115,20 +156,26 @@ pub fn createTableWithKey(alloc: std.mem.Allocator, tbl: anytype, key: schema.Pr
 /// Generate a `CREATE [UNIQUE] INDEX` statement for an `Index`. Caller owns
 /// the returned slice.
 pub fn createIndex(alloc: std.mem.Allocator, idx: Index, dialect: Dialect, if_not_exists: bool) ![]u8 {
-    _ = dialect; // the statement is the same in every dialect
+    if (dialect == .cosmos or dialect == .adx) return error.SchemaUnsupported;
     var buf: std.ArrayList(u8) = .empty;
     errdefer buf.deinit(alloc);
 
     try buf.appendSlice(alloc, "CREATE ");
-    if (idx.is_unique) try buf.appendSlice(alloc, "UNIQUE ");
+    // UNIQUE on a ClickHouse index is a constraint, not a skipping index.
+    if (idx.is_unique and dialect != .clickhouse and dialect != .bigquery) try buf.appendSlice(alloc, "UNIQUE ");
     try buf.appendSlice(alloc, "INDEX ");
-    if (if_not_exists) try buf.appendSlice(alloc, "IF NOT EXISTS ");
-    try buf.print(alloc, "\"{s}\" ON \"{s}\" (", .{ idx.name, idx.table });
+    // MySQL rejects IF NOT EXISTS on CREATE INDEX. MariaDB accepts it.
+    // MySQL and Db2 reject IF NOT EXISTS on CREATE INDEX.
+    if (if_not_exists and dialect != .mysql and dialect != .db2) try buf.appendSlice(alloc, "IF NOT EXISTS ");
+    try dialect.writeIdent(&buf, alloc, idx.name);
+    try buf.appendSlice(alloc, " ON ");
+    try dialect.writeIdent(&buf, alloc, idx.table);
+    try buf.appendSlice(alloc, " (");
     for (idx.columns, 0..) |c, i| {
         if (i > 0) try buf.appendSlice(alloc, ", ");
-        try buf.print(alloc, "\"{s}\"", .{c.name});
+        try dialect.writeIdent(&buf, alloc, c.name);
     }
-    try buf.appendSlice(alloc, ");");
+    try dialect.writeIndexTail(&buf, alloc);
 
     return buf.toOwnedSlice(alloc);
 }
@@ -294,4 +341,252 @@ test "postgres create table uses identity, BOOLEAN, DOUBLE PRECISION and BYTEA" 
     defer alloc.free(lite);
     try std.testing.expect(std.mem.indexOf(u8, lite, "\"active\" INTEGER NOT NULL DEFAULT 1") != null);
     try std.testing.expect(std.mem.indexOf(u8, lite, "AUTOINCREMENT") != null);
+}
+
+test "mysql and mariadb quote with backticks and spell AUTO_INCREMENT" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 0 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .mysql, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS `items` (\n" ++
+            "  `id` INTEGER PRIMARY KEY AUTO_INCREMENT,\n" ++
+            "  `active` BOOLEAN NOT NULL DEFAULT FALSE,\n" ++
+            "  `score` DOUBLE,\n" ++
+            "  `raw` BLOB,\n" ++
+            "  `owner_id` INTEGER REFERENCES `users`(`id`) ON DELETE CASCADE\n" ++
+            ");",
+        sql,
+    );
+
+    const users = schema.table("users", struct {
+        id: Column = schema.integer().primaryKey(),
+        email: Column = schema.text().notNull(),
+    });
+    const mysql_idx = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .mysql, true);
+    defer alloc.free(mysql_idx);
+    try std.testing.expectEqualStrings(
+        "CREATE UNIQUE INDEX `users_by_email` ON `users` (`email`);",
+        mysql_idx,
+    );
+    const maria_idx = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .mariadb, true);
+    defer alloc.free(maria_idx);
+    try std.testing.expectEqualStrings(
+        "CREATE UNIQUE INDEX IF NOT EXISTS `users_by_email` ON `users` (`email`);",
+        maria_idx,
+    );
+}
+
+test "oracle create table uses identity, BOOLEAN, VARCHAR2 and BINARY_DOUBLE" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        email: Column = schema.text().notNull().unique(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 1 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .oracle, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS \"items\" (\n" ++
+            "  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n" ++
+            "  \"email\" VARCHAR2(4000) NOT NULL UNIQUE,\n" ++
+            "  \"active\" BOOLEAN NOT NULL DEFAULT TRUE,\n" ++
+            "  \"score\" BINARY_DOUBLE,\n" ++
+            "  \"raw\" BLOB,\n" ++
+            "  \"owner_id\" INTEGER REFERENCES \"users\"(\"id\") ON DELETE CASCADE\n" ++
+            ");",
+        sql,
+    );
+
+    const users = schema.table("users", struct {
+        id: Column = schema.integer().primaryKey(),
+        email: Column = schema.text().notNull(),
+    });
+    const idx = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .oracle, true);
+    defer alloc.free(idx);
+    try std.testing.expectEqualStrings(
+        "CREATE UNIQUE INDEX IF NOT EXISTS \"users_by_email\" ON \"users\" (\"email\");",
+        idx,
+    );
+}
+
+test "clickhouse create table uses MergeTree and omits unique, references, and autoincrement" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        email: Column = schema.text().notNull().unique(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 1 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .clickhouse, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS `items` (\n" ++
+            "  `id` Int64 PRIMARY KEY,\n" ++
+            "  `email` String NOT NULL,\n" ++
+            "  `active` Bool NOT NULL DEFAULT true,\n" ++
+            "  `score` Float64,\n" ++
+            "  `raw` String,\n" ++
+            "  `owner_id` Int64\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY `id`;",
+        sql,
+    );
+
+    const notes = schema.table("notes", struct {
+        body: Column = schema.text(),
+    });
+    const bare = try createTable(alloc, notes, .clickhouse, false);
+    defer alloc.free(bare);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE `notes` (\n" ++
+            "  `body` String\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY tuple();",
+        bare,
+    );
+
+    const pair = comptime schema.table("pair", struct {
+        a: Column = schema.integer().notNull(),
+        b: Column = schema.integer().notNull(),
+    });
+    const key = schema.primaryKey(pair, &.{ pair.a, pair.b });
+    const keyed = try createTableWithKey(alloc, pair, key, .clickhouse, false);
+    defer alloc.free(keyed);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE `pair` (\n" ++
+            "  `a` Int64 NOT NULL,\n" ++
+            "  `b` Int64 NOT NULL,\n" ++
+            "  PRIMARY KEY (`a`, `b`)\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY (`a`, `b`);",
+        keyed,
+    );
+
+    const users = schema.table("users", struct {
+        id: Column = schema.integer().primaryKey(),
+        email: Column = schema.text().notNull(),
+    });
+    const idx = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .clickhouse, true);
+    defer alloc.free(idx);
+    try std.testing.expectEqualStrings(
+        "CREATE INDEX IF NOT EXISTS `users_by_email` ON `users` (`email`) TYPE minmax GRANULARITY 1;",
+        idx,
+    );
+}
+
+test "db2 create table uses identity, BIGINT, and VARCHAR, and the index omits IF NOT EXISTS" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        email: Column = schema.text().notNull().unique(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 1 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .db2, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS \"items\" (\n" ++
+            "  \"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n" ++
+            "  \"email\" VARCHAR(1000) NOT NULL UNIQUE,\n" ++
+            "  \"active\" BOOLEAN NOT NULL DEFAULT TRUE,\n" ++
+            "  \"score\" DOUBLE,\n" ++
+            "  \"raw\" BLOB,\n" ++
+            "  \"owner_id\" BIGINT REFERENCES \"users\"(\"id\") ON DELETE CASCADE\n" ++
+            ");",
+        sql,
+    );
+
+    const users = schema.table("users", struct {
+        id: Column = schema.integer().primaryKey(),
+        email: Column = schema.text().notNull(),
+    });
+    const idx = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .db2, true);
+    defer alloc.free(idx);
+    try std.testing.expectEqualStrings(
+        "CREATE UNIQUE INDEX \"users_by_email\" ON \"users\" (\"email\");",
+        idx,
+    );
+}
+
+test "bigquery create table uses standard types and an unenforced key" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        email: Column = schema.text().notNull().unique(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 1 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .bigquery, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS `items` (\n" ++
+            "  `id` INT64 NOT NULL,\n" ++
+            "  `email` STRING NOT NULL,\n" ++
+            "  `active` BOOL NOT NULL DEFAULT TRUE,\n" ++
+            "  `score` FLOAT64,\n" ++
+            "  `raw` BYTES,\n" ++
+            "  `owner_id` INT64,\n" ++
+            "  PRIMARY KEY (`id`) NOT ENFORCED\n" ++
+            ");",
+        sql,
+    );
+
+    const users = schema.table("users", struct {
+        id: Column = schema.integer().primaryKey(),
+        email: Column = schema.text().notNull(),
+    });
+    const idx = try createIndex(alloc, schema.index("users_by_email", users, &.{users.email}).unique(), .bigquery, true);
+    defer alloc.free(idx);
+    try std.testing.expectEqualStrings(
+        "CREATE INDEX IF NOT EXISTS `users_by_email` ON `users` (`email`);",
+        idx,
+    );
+}
+
+test "cosmos has no SQL DDL" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey(),
+        email: Column = schema.text().notNull(),
+    });
+    try std.testing.expectError(error.SchemaUnsupported, createTable(alloc, items, .cosmos, true));
+    try std.testing.expectError(error.SchemaUnsupported, createIndex(alloc, schema.index("items_by_email", items, &.{items.email}), .cosmos, true));
+}
+
+test "adx create table is a management command of name and type" {
+    const alloc = std.testing.allocator;
+    const items = schema.table("items", struct {
+        id: Column = schema.integer().primaryKey().autoIncrement(),
+        email: Column = schema.text().notNull().unique(),
+        active: Column = schema.boolean().notNull().default(.{ .int = 1 }),
+        score: Column = schema.real(),
+        raw: Column = schema.blob(),
+        owner_id: Column = schema.integer().references("users", "id").onDelete(.cascade),
+    });
+    const sql = try createTable(alloc, items, .adx, true);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        ".create table items (id:long, email:string, active:bool, score:real, raw:dynamic, owner_id:long)",
+        sql,
+    );
+    try std.testing.expectError(error.SchemaUnsupported, createIndex(alloc, schema.index("items_by_email", items, &.{items.email}), .adx, true));
 }

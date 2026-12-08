@@ -37,6 +37,8 @@ pub const createTableWithKey = ddl.createTableWithKey;
 pub const createIndex = ddl.createIndex;
 
 pub const Value = query.Value;
+pub const Op = query.Op;
+pub const Expr = query.Expr;
 pub const Predicate = query.Predicate;
 pub const Condition = query.Condition;
 pub const AggFn = query.AggFn;
@@ -63,6 +65,11 @@ pub const or_ = query.or_;
 pub const not_ = query.not_;
 pub const inList = query.inList;
 pub const notIn = query.notIn;
+pub const columnOf = query.columnOf;
+pub const bound = query.bound;
+pub const call = query.call;
+pub const cmp = query.cmp;
+pub const cmpNull = query.cmpNull;
 
 pub const Snapshot = snapshot.Snapshot;
 pub const buildSnapshot = snapshot.build;

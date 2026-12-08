@@ -2,6 +2,7 @@
 import "../styles/site.css";
 import Footer from "../components/Footer.astro";
 import Header from "../components/Header.astro";
+import { absolutePage, homeUrl, shareImage, sitemapUrl, structuredData } from "../lib/seo";
 import { url } from "../lib/url";
 
 interface Props {
@@ -12,6 +13,16 @@ interface Props {
 
 const { title, description, mainClass } = Astro.props;
 const favicon = url("favicon.png");
+const site = Astro.site ?? new URL("https://dbrrt.github.io");
+const canonical = absolutePage(site, Astro.url.pathname);
+const image = shareImage(site);
+const jsonLd = structuredData({
+  home: homeUrl(site),
+  canonical,
+  title,
+  description,
+  image,
+});
 ---
 
 <!doctype html>
@@ -26,7 +37,8 @@ const favicon = url("favicon.png");
         document.documentElement.dataset.theme = "light";
       }
       try {
-        document.documentElement.dataset.dialect = localStorage.getItem("zorm-dialect") === "postgres" ? "postgres" : "sqlite";
+        const saved = localStorage.getItem("zorm-dialect");
+        document.documentElement.dataset.dialect = saved === "postgres" || saved === "mysql" || saved === "mariadb" || saved === "oracle" || saved === "clickhouse" || saved === "db2" || saved === "bigquery" || saved === "cosmos" || saved === "adx" ? saved : "sqlite";
       } catch {
         document.documentElement.dataset.dialect = "sqlite";
       }
@@ -34,13 +46,34 @@ const favicon = url("favicon.png");
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="algolia-site-verification" content="2FC7878508A452EE" />
-    <link rel="canonical" href={Astro.url} />
-    <meta name="theme-color" content="#0a0f1c" />
+    <link rel="canonical" href={canonical} />
+    <link rel="sitemap" type="application/xml" href={sitemapUrl(site)} />
+    <meta name="robots" content="index, follow" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="zorm" />
+    <meta property="og:locale" content="en" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="zorm" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={image} />
+    <meta name="twitter:image:alt" content="zorm" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#090a11" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href={favicon} type="image/png" />
+    <link rel="apple-touch-icon" href={favicon} />
+    <script type="application/ld+json" set:html={jsonLd} />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@docsearch/css@3" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
   </head>
@@ -79,13 +112,38 @@ const favicon = url("favicon.png");
           localStorage.setItem("zorm-theme", next);
         } catch {}
       });
-      const syncDialect = (value: string) => {
+      const dbTabs = () => [...document.querySelectorAll<HTMLButtonElement>("[data-db-tab]")];
+      const placeDbTabs = () => {
+        const tabs = dbTabs();
+        let maxTop = 0;
+        tabs.forEach((tab) => {
+          maxTop = Math.max(maxTop, tab.offsetTop);
+        });
+        tabs.forEach((tab) => {
+          tab.toggleAttribute("data-dock", Math.abs(tab.offsetTop - maxTop) < 2);
+          tab.toggleAttribute("data-lead", tab.offsetLeft < 4);
+        });
+      };
+      const markDbTabs = (dialect: string, chosen?: HTMLButtonElement) => {
+        const tabs = dbTabs();
+        const tab = chosen ?? tabs.find((item) => item.dataset.dbTab === dialect) ?? tabs.find((item) => item.dataset.dialect === dialect);
+        tabs.forEach((item) => {
+          const on = item === tab;
+          item.setAttribute("aria-selected", String(on));
+          item.tabIndex = on ? 0 : -1;
+        });
+      };
+      const syncDialect = (value: string, chosen?: HTMLButtonElement) => {
         document.documentElement.dataset.dialect = value;
         document.querySelectorAll<HTMLInputElement>('input[name="dialect"]').forEach((input) => {
           input.checked = input.value === value;
         });
+        markDbTabs(value, chosen);
+        placeDbTabs();
       };
       syncDialect(document.documentElement.dataset.dialect ?? "sqlite");
+      window.addEventListener("resize", placeDbTabs);
+      document.fonts?.ready.then(placeDbTabs);
       document.querySelectorAll<HTMLInputElement>('input[name="dialect"]').forEach((input) => {
         input.addEventListener("change", () => {
           syncDialect(input.value);
@@ -93,6 +151,30 @@ const favicon = url("favicon.png");
             localStorage.setItem("zorm-dialect", input.value);
           } catch {}
         });
+      });
+      document.querySelector("[data-db-tabs]")?.addEventListener("click", (event) => {
+        const tab = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-db-tab]");
+        if (!tab?.dataset.dialect) return;
+        syncDialect(tab.dataset.dialect, tab);
+        try {
+          localStorage.setItem("zorm-dialect", tab.dataset.dialect);
+        } catch {}
+      });
+      document.querySelector("[data-db-tabs]")?.addEventListener("keydown", (event) => {
+        const key = (event as KeyboardEvent).key;
+        if (key !== "ArrowRight" && key !== "ArrowLeft" && key !== "Home" && key !== "End") return;
+        const tabs = dbTabs();
+        const current = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+        if (current < 0) return;
+        event.preventDefault();
+        const next = key === "ArrowRight" ? (current + 1) % tabs.length : key === "ArrowLeft" ? (current - 1 + tabs.length) % tabs.length : key === "Home" ? 0 : tabs.length - 1;
+        const tab = tabs[next];
+        if (!tab?.dataset.dialect) return;
+        syncDialect(tab.dataset.dialect, tab);
+        tab.focus();
+        try {
+          localStorage.setItem("zorm-dialect", tab.dataset.dialect);
+        } catch {}
       });
       document.querySelectorAll("[data-copy]").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -109,6 +191,70 @@ const favicon = url("favicon.png");
             button.textContent = previous;
           }, 1600);
         });
+      });
+    </script>
+    <script is:inline src="https://cdn.jsdelivr.net/npm/@docsearch/js@3"></script>
+    <script is:inline>
+      const escapeHtml = (value) =>
+        value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      const marked = (value, fallback) => (typeof value === "string" && value ? value : escapeHtml(fallback));
+      const toDocSearchHit = (hit) => {
+        const title = typeof hit.title === "string" && hit.title ? hit.title : "Page";
+        const description = typeof hit.description === "string" ? hit.description : "";
+        const section = Array.isArray(hit.headers) && typeof hit.headers[0] === "string" ? hit.headers[0] : "Docs";
+        const url = typeof hit.path === "string" && hit.path.startsWith("/") ? hit.path : hit.url;
+        return {
+          objectID: hit.objectID,
+          type: "lvl1",
+          url,
+          content: description || null,
+          hierarchy: {
+            lvl0: section,
+            lvl1: title,
+            lvl2: null,
+            lvl3: null,
+            lvl4: null,
+            lvl5: null,
+            lvl6: null,
+          },
+          _snippetResult: {
+            hierarchy: { lvl1: { value: marked(hit._highlightResult?.title?.value, title) } },
+            content: { value: marked(hit._snippetResult?.description?.value, description) },
+          },
+        };
+      };
+      docsearch({
+        container: "#docsearch",
+        appId: "GVIBMQN5IU",
+        apiKey: "9abb41128d5a6d0afc132b4c204e9a4e",
+        indexName: "dbrrt_github_io_gvibmqn5iu_pages",
+        transformSearchClient(searchClient) {
+          const search = searchClient.search.bind(searchClient);
+          searchClient.search = (requests) => {
+            const fields = {
+              attributesToRetrieve: ["title", "description", "headers", "url", "path"],
+              attributesToHighlight: ["title"],
+              attributesToSnippet: ["description:18"],
+              highlightPreTag: "<mark>",
+              highlightPostTag: "</mark>",
+            };
+            const next = Array.isArray(requests)
+              ? requests.map((request) => ({ ...request, ...fields }))
+              : requests?.requests
+                ? { ...requests, requests: requests.requests.map((request) => ({ ...request, ...fields })) }
+                : requests;
+            return search(next).then((response) => {
+              if (!response?.results) return response;
+              return {
+                ...response,
+                results: response.results.map((result) =>
+                  Array.isArray(result.hits) ? { ...result, hits: result.hits.map(toDocSearchHit) } : result,
+                ),
+              };
+            });
+          };
+          return searchClient;
+        },
       });
     </script>
   </body>

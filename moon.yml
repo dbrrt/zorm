@@ -28,6 +28,16 @@ tasks:
     options:
       outputStyle: stream
 
+  coverage:
+    description: Host tests under kcov. Writes kcov-output/. Needs kcov on PATH.
+    command: zig build coverage
+    inputs:
+      - group://library
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream
+
   demo:
     description: Print create and migration text, apply it, then skip the same tags.
     command: zig build demo

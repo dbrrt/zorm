@@ -280,6 +280,21 @@ test "fromDdl maps the storage classes and treats an unknown keyword as integer"
     try std.testing.expectEqual(SqlType.integer, SqlType.fromDdl("NUMERIC"));
 }
 
+test "on-delete actions spell SET NULL and RESTRICT" {
+    try std.testing.expectEqualStrings("SET NULL", ForeignKeyAction.set_null.ddl());
+    try std.testing.expectEqualStrings("RESTRICT", ForeignKeyAction.restrict.ddl());
+    try std.testing.expectEqualStrings("NO ACTION", ForeignKeyAction.no_action.ddl());
+
+    const posts = table("posts", struct {
+        id: Column = integer().primaryKey(),
+        author: Column = integer().references("users", "id").onDelete(.set_null),
+    });
+    try std.testing.expectEqual(ForeignKeyAction.set_null, posts.author.foreign_key.?.on_delete);
+    try std.testing.expect(integer().default_value == .none);
+    try std.testing.expect(integer().default(.{ .int = 1 }).default_value == .int);
+    try std.testing.expect(integer().onDelete(.cascade).foreign_key == null);
+}
+
 test "foreign key with on-delete action" {
     const posts = table("posts", struct {
         id: Column = integer().primaryKey(),

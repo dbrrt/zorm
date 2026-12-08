@@ -27,7 +27,7 @@ pub const ColumnSnap = struct {
     primary_key: bool,
     auto_increment: bool,
     unique: bool,
-    /// Declared with `boolean()`. Only PostgreSQL output reads it; a missing key means false.
+    /// Declared with `boolean()`. PostgreSQL, MySQL, MariaDB, and Oracle read it; a missing key means false.
     boolean: bool = false,
     default: ?[]const u8 = null, // rendered SQL literal/expr, or null
     references: ?RefSnap = null,

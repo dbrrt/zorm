@@ -1,0 +1,57 @@
+---
+import { databases } from "../lib/logos";
+
+const heroDatabases = databases.filter((db) => db.id !== "cloudflare");
+
+const dialectFor: Record<string, string> = {
+  postgresql: "postgres",
+  sqlite: "sqlite",
+  mysql: "mysql",
+  mariadb: "mariadb",
+  oracle: "oracle",
+  clickhouse: "clickhouse",
+  db2: "db2",
+  bigquery: "bigquery",
+  cosmos: "cosmos",
+  adx: "adx",
+};
+---
+
+<div class="db-tabs" data-db-tabs role="tablist" aria-label="Database">
+  {
+    heroDatabases.map((db) => (
+      <button
+        type="button"
+        class="db-tab"
+        role="tab"
+        data-db-tab={db.id}
+        data-dialect={dialectFor[db.id]}
+        aria-selected={db.id === "sqlite" ? "true" : "false"}
+        tabindex={db.id === "sqlite" ? 0 : -1}
+      >
+        <svg
+          class="db-tab-mark"
+          data-db={db.id}
+          viewBox={"viewBox" in db ? db.viewBox : "0 0 24 24"}
+          aria-hidden="true"
+          style={`--db: ${db.fill}`}
+        >
+          <path fill="currentColor" d={db.path} />
+        </svg>
+        <span>{db.name}</span>
+      </button>
+    ))
+  }
+</div>
+<script is:inline>
+  (() => {
+    const dialect = document.documentElement.dataset.dialect || "sqlite";
+    const tabs = [...document.querySelectorAll("[data-db-tab]")];
+    const chosen = tabs.find((tab) => tab.getAttribute("data-db-tab") === dialect) || tabs.find((tab) => tab.getAttribute("data-dialect") === dialect);
+    tabs.forEach((tab) => {
+      const on = tab === chosen;
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+    });
+  })();
+</script>

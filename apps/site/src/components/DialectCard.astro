@@ -1,0 +1,45 @@
+---
+import { databases } from "../lib/logos";
+
+const entries: { name: string; value: string; marks: string[] }[] = [
+  { name: "SQLite and D1", value: "sqlite", marks: ["sqlite", "cloudflare"] },
+  { name: "PostgreSQL", value: "postgres", marks: ["postgresql"] },
+  { name: "MySQL", value: "mysql", marks: ["mysql"] },
+  { name: "MariaDB", value: "mariadb", marks: ["mariadb"] },
+  { name: "Oracle", value: "oracle", marks: ["oracle"] },
+  { name: "ClickHouse", value: "clickhouse", marks: ["clickhouse"] },
+  { name: "Db2", value: "db2", marks: ["db2"] },
+  { name: "BigQuery", value: "bigquery", marks: ["bigquery"] },
+  { name: "Cosmos", value: "cosmos", marks: ["cosmos"] },
+  { name: "ADX", value: "adx", marks: ["adx"] },
+];
+
+const mark = (id: string) => databases.find((db) => db.id === id)!;
+---
+
+<div class="dialect-bar" role="radiogroup" aria-label="SQL dialect">
+  {
+    entries.map((entry) => (
+      <label class="dialect-bar-opt">
+        <input type="radio" name="dialect" value={entry.value} checked={entry.value === "sqlite"} />
+        <span class="dialect-marks">
+        {entry.marks.map((id) => {
+          const db = mark(id);
+          return (
+            <svg
+              class="dialect-mark"
+              data-db={db.id}
+              viewBox={"viewBox" in db ? db.viewBox : "0 0 24 24"}
+              aria-hidden="true"
+              style={`--db: ${db.fill}`}
+            >
+              <path fill="currentColor" d={db.path} />
+            </svg>
+          );
+        })}
+        </span>
+        <span class="dialect-bar-name">{entry.name}</span>
+      </label>
+    ))
+  }
+</div>

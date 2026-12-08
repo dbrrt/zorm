@@ -15,6 +15,18 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run zorm unit tests");
     test_step.dependOn(&run_tests.step);
 
+    // kcov writes one report under kcov-output/. The null slot is the test binary.
+    const covered = b.addTest(.{ .root_module = mod });
+    covered.setExecCmd(&.{
+        "kcov",
+        "--include-pattern=/src/",
+        "--exclude-pattern=/lib/std",
+        "kcov-output",
+        null,
+    });
+    const coverage_step = b.step("coverage", "Run tests under kcov and write kcov-output/");
+    coverage_step.dependOn(&b.addRunArtifact(covered).step);
+
     const demo_mod = b.createModule(.{
         .root_source_file = b.path("examples/demo.zig"),
         .target = target,

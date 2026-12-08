@@ -1,13 +1,14 @@
 ---
 import CodeBlock from "../components/CodeBlock.astro";
+import DatabaseTabs from "../components/DatabaseTabs.astro";
+import ForDialect from "../components/ForDialect.astro";
 import Reveal from "../components/Reveal.astro";
 import Base from "../layouts/Base.astro";
-import { markLines } from "../lib/highlight";
+import { highlight, highlightSqlChange, markField, markLines } from "../lib/highlight";
 import { logos, type Logo } from "../lib/logos";
 import {
   createUsers,
   createUsersCopy,
-  declaration,
   declarationCopy,
   fetchCommand,
   imports,
@@ -18,7 +19,6 @@ import {
   joinSqlCopy,
   migration,
   migrationCopy,
-  renderedSelect,
   renderedSelectCopy,
   selectEmail,
   selectEmailCopy,
@@ -112,36 +112,132 @@ const calls = [
   ["guide/#migrate", "generateMigration"],
   ["guide/#migrate", "applyMigrations"],
 ] as const;
+
+const heroDialects = ["postgres", "sqlite", "mysql", "mariadb", "oracle", "clickhouse", "db2", "bigquery", "cosmos", "adx"] as const;
+
+const heroNames: Record<(typeof heroDialects)[number], string> = {
+  sqlite: "SQLite",
+  postgres: "PostgreSQL",
+  mysql: "MySQL",
+  mariadb: "MariaDB",
+  oracle: "Oracle",
+  clickhouse: "ClickHouse",
+  db2: "Db2",
+  bigquery: "BigQuery",
+  cosmos: "Cosmos",
+  adx: "ADX",
+};
+
+const heroSqlText: Record<(typeof heroDialects)[number], string> = {
+  sqlite: 'SELECT *\nFROM "users"\nWHERE\n"email" = ?',
+  postgres: 'SELECT *\nFROM "users"\nWHERE\n"email" = $1',
+  mysql: "SELECT *\nFROM `users`\nWHERE\n`email` = ?",
+  mariadb: "SELECT *\nFROM `users`\nWHERE\n`email` = ?",
+  oracle: 'SELECT *\nFROM "users"\nWHERE\n"email" = :1',
+  clickhouse: "SELECT *\nFROM `users`\nWHERE\n`email` = {p1: String}",
+  db2: 'SELECT *\nFROM "users"\nWHERE\n"email" = ?',
+  bigquery: "SELECT *\nFROM `users`\nWHERE\n`email` = @p1",
+  cosmos: "SELECT *\nFROM users AS users\nWHERE\nusers.email = @p1",
+  adx: "declare query_parameters\n(p1:string);\nusers\n| where email == p1",
+};
+
+function heroSql(dialect: (typeof heroDialects)[number]) {
+  return heroSqlText[dialect];
+}
+
+const heroSamples = heroDialects.map((dialect) => {
+  const zig = declarationCopy.replaceAll(".sqlite", `.${dialect}`);
+  const sql = heroSql(dialect);
+  const zigHtml = highlight(zig, "zig");
+  return {
+    dialect,
+    name: heroNames[dialect],
+    zig,
+    zigHtml: dialect === "sqlite" ? zigHtml : markField(zigHtml, `.${dialect}`),
+    sql,
+    sqlHtml: highlightSqlChange(sql, heroSqlText.sqlite),
+  };
+});
+
+const integerDialects = ["sqlite", "postgres", "mysql", "mariadb", "oracle"] as const;
+const textDialects = ["sqlite", "postgres", "mysql", "mariadb"] as const;
 ---
 
 <Base
-  title="zorm — SQLite and D1 statements for Zig"
+  title="zorm — SQL statements for Zig"
   description="Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables."
 >
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
         <h1>Centralized, type-safe schema.<br class="h1-break"> <span class="grad">Run any DB dialect.</span></h1>
-        <p class="lede">
-          Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables.
-        </p>
         <div class="actions">
           <a class="button" href="https://github.com/dbrrt/zorm">View on GitHub</a>
           <a class="button button-quiet" href={url("guide/")}>Read the guide</a>
         </div>
       </div>
-      <figure class="proof">
-        <CodeBlock label="Declaration" copy={declarationCopy} code={declaration} />
-        <div class="pane night">
-          <CodeBlock copy={renderedSelectCopy} code={renderedSelect} night>
-            <p class="pane-label" slot="label">SQL</p>
-          </CodeBlock>
-          <p class="pane-label">params</p>
-          <ol class="params">
-            <li><span class="idx">1</span><span class="ty">text</span><span>a@b.co</span></li>
-          </ol>
-        </div>
-      </figure>
+      <div class="proof-wrap">
+        <figure class="proof">
+          <DatabaseTabs />
+          <div class="proof-decl">
+            {heroSamples.map(({ dialect, zig, zigHtml }) => (
+              <ForDialect dialect={dialect}>
+                <CodeBlock label="Declaration" copy={zig} code={zigHtml} />
+              </ForDialect>
+            ))}
+          </div>
+          <div class="pane night">
+            {heroSamples.map(({ dialect, sql, sqlHtml }) => (
+              <div class="hero-sql" data-dialect={dialect}>
+                <div class="hero-sql-card">
+                  <button class="copy" type="button" data-copy={sql}>Copy</button>
+                  <pre><code set:html={sqlHtml} /></pre>
+                </div>
+              </div>
+            ))}
+            <div class="sql-result">
+            <p class="pane-label">users</p>
+            <div class="sql-table-wrap">
+              <table class="sql-table">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <span class="col">id</span>
+                      <span class="col-ty">
+                        <ForDialect dialect={[...integerDialects]}>INTEGER</ForDialect>
+                        <ForDialect dialect="clickhouse"><span class="chg">Int64</span></ForDialect>
+                        <ForDialect dialect="db2"><span class="chg">BIGINT</span></ForDialect>
+                        <ForDialect dialect="bigquery"><span class="chg">INT64</span></ForDialect>
+                        <ForDialect dialect="cosmos"><span class="chg">number</span></ForDialect>
+                        <ForDialect dialect="adx"><span class="chg">long</span></ForDialect>
+                      </span>
+                    </th>
+                    <th scope="col">
+                      <span class="col">email</span>
+                      <span class="col-ty">
+                        <ForDialect dialect={[...textDialects]}>TEXT</ForDialect>
+                        <ForDialect dialect="oracle"><span class="chg">VARCHAR2(4000)</span></ForDialect>
+                        <ForDialect dialect="clickhouse"><span class="chg">String</span></ForDialect>
+                        <ForDialect dialect="db2"><span class="chg">VARCHAR(1000)</span></ForDialect>
+                        <ForDialect dialect="bigquery"><span class="chg">STRING</span></ForDialect>
+                        <ForDialect dialect="cosmos"><span class="chg">string</span></ForDialect>
+                        <ForDialect dialect="adx"><span class="chg">string</span></ForDialect>
+                      </span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>1</td>
+                    <td>a@b.co</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            </div>
+          </div>
+        </figure>
+      </div>
     </div>
     <div class="wrap">
       <div class="terminal" id="install">
@@ -189,10 +285,13 @@ const calls = [
           <thead>
             <tr>
               <th scope="col">Target</th>
-              <th class="num-col" scope="col">filter</th>
-              <th class="num-col" scope="col">join</th>
-              <th class="num-col" scope="col">membership</th>
-              <th class="num-col" scope="col">insert</th>
+              <th class="lang" scope="col">Language</th>
+              <th class="num-col desk" scope="col">filter</th>
+              <th class="num-col desk" scope="col">join</th>
+              <th class="num-col desk" scope="col">membership</th>
+              <th class="num-col desk" scope="col">insert</th>
+              <th class="num-col mob" scope="col"><span class="stack"><span>filter</span><span>join</span></span></th>
+              <th class="num-col mob" scope="col"><span class="stack"><span>membership</span><span>insert</span></span></th>
             </tr>
           </thead>
           <tbody>
@@ -208,15 +307,29 @@ const calls = [
                       {name}
                     </span>
                   </th>
-                  <td class="num-col">
+                  <td class="lang">{language}</td>
+                  <td class="num-col desk">
                     <span class="filter">
                       <span class="track" aria-hidden="true"><i style={`width: ${barWidth(times[0])}`} /></span>
                       <span class="time">{times[0]}</span>
                     </span>
                   </td>
                   {times.slice(1).map((value) => (
-                    <td class="num-col"><span class="time">{value}</span></td>
+                    <td class="num-col desk"><span class="time">{value}</span></td>
                   ))}
+                  <td class="num-col mob">
+                    <span class="stack pair">
+                      <span class="track" aria-hidden="true"><i style={`width: ${barWidth(times[0])}`} /></span>
+                      <span class="time">{times[0]}</span>
+                      <span class="time">{times[1]}</span>
+                    </span>
+                  </td>
+                  <td class="num-col mob">
+                    <span class="stack">
+                      <span class="time">{times[2]}</span>
+                      <span class="time">{times[3]}</span>
+                    </span>
+                  </td>
                 </tr>
               ))
             }
@@ -243,21 +356,21 @@ const calls = [
           <a class="fact-link" href={url("reference/#parameters")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.4 3.1 8 8 9 4.9-1 8-4.6 8-9V6l-8-3z" /><path d="m9 12 2 2 4-4" /></svg></div>
           <strong>Parameters</strong>
-          <span>A caller value stays a <span class="mono">?</span> in the statement.</span>
+          <span>A caller value stays a placeholder in the statement.</span>
         </a>
         </li>
         <li>
           <a class="fact-link" href={url("reference/#dialects")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="3" /><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg></div>
-          <strong>SQLite and D1</strong>
-          <span>Booleans are <span class="mono kw">INTEGER</span>. Identifiers are quoted. Host and wasm32.</span>
+          <strong>Ten dialects</strong>
+          <span>SQLite and D1, PostgreSQL, MySQL, MariaDB, Oracle Database, ClickHouse, Db2, BigQuery, Azure Cosmos DB, and Azure Data Explorer. The caller names the dialect.</span>
         </a>
         </li>
         <li>
           <a class="fact-link" href={url("reference/#warnings")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></svg></div>
           <strong class="mono">-- WARNING</strong>
-          <span>A column, key, or foreign-key change SQLite cannot do in place becomes this comment.</span>
+          <span>A column, key, or foreign-key change becomes this comment. The table stays in place.</span>
         </a>
         </li>
       </ul>

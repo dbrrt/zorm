@@ -29,14 +29,14 @@ const { pick = false } = Astro.props;
                 value={db.id}
                 checked={db.id === "sqlite"}
               />
-              <svg class="db-logo" viewBox="0 0 24 24" aria-hidden="true">
+              <svg class="db-logo" viewBox={"viewBox" in db ? db.viewBox : "0 0 24 24"} aria-hidden="true">
                 <path fill={db.fill} d={db.path} />
               </svg>
               <span>{db.name}</span>
             </label>
           ) : (
             <>
-              <svg class="db-logo" viewBox="0 0 24 24" aria-hidden="true">
+              <svg class="db-logo" viewBox={"viewBox" in db ? db.viewBox : "0 0 24 24"} aria-hidden="true">
                 <path fill={db.fill} d={db.path} />
               </svg>
               <span>{db.name}</span>

@@ -24,6 +24,33 @@ pub fn createJournalSql(dialect: Dialect) []const u8 {
             "  \"tag\" TEXT PRIMARY KEY,\n" ++
             "  \"applied_at\" BIGINT NOT NULL\n" ++
             ");",
+        .mysql, .mariadb => "CREATE TABLE IF NOT EXISTS `" ++ journal_table ++ "` (\n" ++
+            "  `tag` TEXT PRIMARY KEY,\n" ++
+            "  `applied_at` BIGINT NOT NULL\n" ++
+            ");",
+        // Oracle has no BIGINT. INTEGER is NUMBER(38), so a unix timestamp fits.
+        // TEXT is not a type, and a CLOB cannot be a primary key.
+        .oracle => "CREATE TABLE IF NOT EXISTS \"" ++ journal_table ++ "\" (\n" ++
+            "  \"tag\" VARCHAR2(4000) PRIMARY KEY,\n" ++
+            "  \"applied_at\" INTEGER NOT NULL\n" ++
+            ");",
+        .db2 => "CREATE TABLE IF NOT EXISTS \"" ++ journal_table ++ "\" (\n" ++
+            "  \"tag\" VARCHAR(1000) PRIMARY KEY,\n" ++
+            "  \"applied_at\" BIGINT NOT NULL\n" ++
+            ");",
+        .bigquery => "CREATE TABLE IF NOT EXISTS `" ++ journal_table ++ "` (\n" ++
+            "  `tag` STRING NOT NULL,\n" ++
+            "  `applied_at` INT64 NOT NULL,\n" ++
+            "  PRIMARY KEY (`tag`) NOT ENFORCED\n" ++
+            ");",
+        .clickhouse => "CREATE TABLE IF NOT EXISTS `" ++ journal_table ++ "` (\n" ++
+            "  `tag` String,\n" ++
+            "  `applied_at` Int64\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY `tag`;",
+        .cosmos => "-- Cosmos DB has no SQL DDL. The migration journal is not created here.",
+        .adx => ".create table " ++ journal_table ++ " (tag:string, applied_at:long)",
     };
 }
 
@@ -160,6 +187,20 @@ test "apply runs pending migrations and is idempotent" {
     try std.testing.expectEqual(@as(usize, 2), second.skipped);
 }
 
+test "an empty migration is recorded and does not execute SQL" {
+    const alloc = std.testing.allocator;
+    var mem = MemoryExecutor.init(alloc);
+    defer mem.deinit();
+
+    const migrations = [_]Migration{.{ .tag = "0001_empty", .up_sql = "" }};
+    const report = try apply(mem.executor(), .sqlite, &migrations, 1000);
+    try std.testing.expectEqual(@as(usize, 1), report.applied);
+    try std.testing.expectEqual(@as(usize, 0), report.skipped);
+    try std.testing.expectEqual(@as(usize, 1), mem.log.items.len);
+    try std.testing.expectEqualStrings(createJournalSql(.sqlite), mem.log.items[0]);
+    try std.testing.expectEqualStrings("0001_empty", mem.applied.items[0]);
+}
+
 test "apply picks up a newly added migration" {
     const alloc = std.testing.allocator;
     var mem = MemoryExecutor.init(alloc);
@@ -187,4 +228,69 @@ test "postgres journal uses BIGINT and apply passes the dialect through" {
     const migrations = [_]Migration{.{ .tag = "0001_init", .up_sql = "SELECT 1;" }};
     _ = try apply(mem.executor(), .postgres, &migrations, 1);
     try std.testing.expectEqualStrings(createJournalSql(.postgres), mem.log.items[0]);
+}
+
+test "mysql journal quotes with backticks and stores applied_at as BIGINT" {
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS `__zorm_migrations` (\n" ++
+            "  `tag` TEXT PRIMARY KEY,\n" ++
+            "  `applied_at` BIGINT NOT NULL\n" ++
+            ");",
+        createJournalSql(.mysql),
+    );
+    try std.testing.expectEqualStrings(createJournalSql(.mysql), createJournalSql(.mariadb));
+}
+
+test "oracle journal uses VARCHAR2 and INTEGER" {
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS \"__zorm_migrations\" (\n" ++
+            "  \"tag\" VARCHAR2(4000) PRIMARY KEY,\n" ++
+            "  \"applied_at\" INTEGER NOT NULL\n" ++
+            ");",
+        createJournalSql(.oracle),
+    );
+}
+
+test "clickhouse journal orders by the tag" {
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS `__zorm_migrations` (\n" ++
+            "  `tag` String,\n" ++
+            "  `applied_at` Int64\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY `tag`;",
+        createJournalSql(.clickhouse),
+    );
+}
+
+test "db2 journal uses VARCHAR and BIGINT" {
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS \"__zorm_migrations\" (\n" ++
+            "  \"tag\" VARCHAR(1000) PRIMARY KEY,\n" ++
+            "  \"applied_at\" BIGINT NOT NULL\n" ++
+            ");",
+        createJournalSql(.db2),
+    );
+}
+
+test "bigquery journal uses STRING, INT64, and an unenforced key" {
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE IF NOT EXISTS `__zorm_migrations` (\n" ++
+            "  `tag` STRING NOT NULL,\n" ++
+            "  `applied_at` INT64 NOT NULL,\n" ++
+            "  PRIMARY KEY (`tag`) NOT ENFORCED\n" ++
+            ");",
+        createJournalSql(.bigquery),
+    );
+}
+
+test "cosmos journal is a comment and adx journal is a management command" {
+    try std.testing.expectEqualStrings(
+        "-- Cosmos DB has no SQL DDL. The migration journal is not created here.",
+        createJournalSql(.cosmos),
+    );
+    try std.testing.expectEqualStrings(
+        ".create table __zorm_migrations (tag:string, applied_at:long)",
+        createJournalSql(.adx),
+    );
 }

@@ -1,21 +1,25 @@
 ---
 import CodeBlock from "./CodeBlock.astro";
-import ForDialect from "./ForDialect.astro";
+import ForDialect, { type DialectName } from "./ForDialect.astro";
 import { highlight } from "../lib/highlight";
 
 interface Props {
   label: string;
-  /** Zig source written for `.sqlite`. The PostgreSQL variant swaps the dialect argument. */
+  /** Zig source written for `.sqlite`. Each other dialect swaps that argument. */
   copy: string;
 }
 
 const { label, copy } = Astro.props;
-const postgres = copy.replaceAll(".sqlite", ".postgres");
+const dialects: DialectName[] = ["sqlite", "postgres", "mysql", "mariadb", "oracle", "clickhouse", "db2", "bigquery", "cosmos", "adx"];
 ---
 
-<ForDialect dialect="sqlite">
-  <CodeBlock label={label} copy={copy} code={highlight(copy, "zig")} />
-</ForDialect>
-<ForDialect dialect="postgres">
-  <CodeBlock label={label} copy={postgres} code={highlight(postgres, "zig")} />
-</ForDialect>
+{
+  dialects.map((dialect) => {
+    const text = dialect === "sqlite" ? copy : copy.replaceAll(".sqlite", `.${dialect}`);
+    return (
+      <ForDialect dialect={dialect}>
+        <CodeBlock label={label} copy={text} code={highlight(text, "zig")} />
+      </ForDialect>
+    );
+  })
+}

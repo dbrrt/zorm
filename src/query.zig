@@ -1,7 +1,10 @@
 //! Type-safe query builder. Columns are referenced as values (`users.email`),
 //! so typos are compile errors. Each builder accumulates intent and renders a
-//! parameterized statement via `toSql()`: bound values become `?` placeholders
-//! collected in `params`, never interpolated into the SQL text.
+//! parameterized statement via `toSql()`: bound values become placeholders
+//! collected in `params`, never interpolated into the SQL text. That pair is
+//! what a driver prepares. ClickHouse writes `{pN: Type}` from the value. The
+//! other dialects stay `?`, `$n`, `:n`, `@pN`, or a KQL `pN`. Function calls
+//! (`call`) nest inside the statement; the caller names the function.
 //!
 //! Builder methods are chainable and defer error reporting: an allocation
 //! failure mid-chain is stashed and surfaced by `toSql()`.
@@ -79,14 +82,31 @@ pub const Membership = struct {
     values: []const Value,
 };
 
+/// A column, a bound parameter, or a function call. Calls may nest. The
+/// function name is an identifier the caller chooses for their dialect
+/// (`lower`, `length`, `tolower`). Argument values stay parameters.
+pub const Expr = union(enum) {
+    column: struct { table: []const u8 = "", name: []const u8 },
+    param: Value,
+    call: struct { name: []const u8, args: []const Expr },
+};
+
+pub const Compare = struct {
+    left: Expr,
+    op: Op,
+    right: ?Expr = null,
+};
+
 /// A boolean condition tree. Leaves are single `Predicate`s or a membership
-/// list; `all`/`any` combine children with AND/OR, and `not` negates one.
-/// Build leaves with the comparison helpers (`eq`, `gt`, `inList`, ...) and
-/// compose them with `and_`/`or_`/`not_`. Builders deep-copy the tree they're
-/// handed, so it's safe to build a condition inline from temporaries.
+/// list; `compare` is two expressions; `all`/`any` combine children with
+/// AND/OR, and `not` negates one. Build leaves with the comparison helpers
+/// (`eq`, `gt`, `inList`, `cmp`, ...) and compose them with `and_`/`or_`/`not_`.
+/// Builders deep-copy the tree they're handed, so it's safe to build a
+/// condition inline from temporaries.
 pub const Condition = union(enum) {
     leaf: Predicate,
     membership: Membership,
+    compare: Compare,
     all: []const Condition, // joined with AND
     any: []const Condition, // joined with OR
     not: *const Condition,
@@ -153,6 +173,32 @@ pub fn not_(cond: *const Condition) Condition {
     return .{ .not = cond };
 }
 
+/// A column as an expression, so it can be passed to `call` or `cmp`.
+pub fn columnOf(source: Column) Expr {
+    return .{ .column = .{ .table = source.table, .name = source.name } };
+}
+
+/// A caller value. Rendered as a placeholder, never as a literal.
+pub fn bound(value: Value) Expr {
+    return .{ .param = value };
+}
+
+/// A function call. `name` must be an identifier (`lower`, not `lower(`).
+/// `args` may contain columns, bound values, and further calls.
+pub fn call(name: []const u8, args: []const Expr) Expr {
+    return .{ .call = .{ .name = name, .args = args } };
+}
+
+/// Compare two expressions: `cmp(call("lower", &.{columnOf(users.email)}), .eq, bound(.{ .text = "a@b.co" }))`.
+pub fn cmp(left: Expr, op: Op, right: Expr) Condition {
+    return .{ .compare = .{ .left = left, .op = op, .right = right } };
+}
+
+/// `expr IS NULL`, or `IS NOT NULL` when `is_not` is true.
+pub fn cmpNull(left: Expr, is_not: bool) Condition {
+    return .{ .compare = .{ .left = left, .op = if (is_not) .is_not_null else .is_null } };
+}
+
 pub const Assignment = struct {
     column: []const u8,
     value: Value,
@@ -176,8 +222,9 @@ pub const Rendered = struct {
 
 const OrderBy = struct {
     table: []const u8 = "",
-    column: []const u8,
+    column: []const u8 = "",
     descending: bool,
+    expr: ?Expr = null,
 };
 
 // ---- Condition tree: copy / free / render ----------------------------------
@@ -189,6 +236,15 @@ const OrderBy = struct {
 fn cloneCondition(alloc: std.mem.Allocator, c: Condition) !Condition {
     switch (c) {
         .leaf => |p| return .{ .leaf = p },
+        .compare => |cmp_| {
+            const left = try cloneExpr(alloc, cmp_.left);
+            errdefer freeExpr(alloc, left);
+            return .{ .compare = .{
+                .left = left,
+                .op = cmp_.op,
+                .right = if (cmp_.right) |right| try cloneExpr(alloc, right) else null,
+            } };
+        },
         .membership => |m| return .{ .membership = .{
             .table = m.table,
             .column = m.column,
@@ -220,6 +276,10 @@ fn cloneCondition(alloc: std.mem.Allocator, c: Condition) !Condition {
 fn freeCondition(alloc: std.mem.Allocator, c: Condition) void {
     switch (c) {
         .leaf => {},
+        .compare => |cmp_| {
+            freeExpr(alloc, cmp_.left);
+            if (cmp_.right) |right| freeExpr(alloc, right);
+        },
         .membership => |m| alloc.free(m.values),
         .all, .any => |kids| {
             for (kids) |k| freeCondition(alloc, k);
@@ -235,14 +295,110 @@ fn freeCondition(alloc: std.mem.Allocator, c: Condition) void {
 fn quoteColumn(
     buf: *std.ArrayList(u8),
     alloc: std.mem.Allocator,
+    dialect: Dialect,
     qualify: bool,
     table: []const u8,
     column: []const u8,
 ) !void {
-    if (qualify and table.len != 0) {
-        try buf.print(alloc, "\"{s}\".\"{s}\"", .{ table, column });
+    // Cosmos property references are `alias.property` even on one container.
+    const named = table.len != 0 and (qualify or dialect == .cosmos);
+    if (named) {
+        try dialect.writeIdent(buf, alloc, table);
+        try buf.append(alloc, '.');
+        try dialect.writeIdent(buf, alloc, column);
     } else {
-        try buf.print(alloc, "\"{s}\"", .{column});
+        try dialect.writeIdent(buf, alloc, column);
+    }
+}
+
+fn validFunction(name: []const u8) bool {
+    if (name.len == 0) return false;
+    if (!std.ascii.isAlphabetic(name[0]) and name[0] != '_') return false;
+    for (name[1..]) |c| {
+        if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
+    }
+    return true;
+}
+
+fn cloneExpr(alloc: std.mem.Allocator, expr: Expr) !Expr {
+    switch (expr) {
+        .column => |c| return .{ .column = c },
+        .param => |v| return .{ .param = v },
+        .call => |fn_| {
+            const args = try alloc.alloc(Expr, fn_.args.len);
+            var filled: usize = 0;
+            errdefer {
+                for (args[0..filled]) |arg| freeExpr(alloc, arg);
+                alloc.free(args);
+            }
+            for (fn_.args) |arg| {
+                args[filled] = try cloneExpr(alloc, arg);
+                filled += 1;
+            }
+            return .{ .call = .{ .name = fn_.name, .args = args } };
+        },
+    }
+}
+
+fn freeExpr(alloc: std.mem.Allocator, expr: Expr) void {
+    switch (expr) {
+        .column, .param => {},
+        .call => |fn_| {
+            for (fn_.args) |arg| freeExpr(alloc, arg);
+            alloc.free(fn_.args);
+        },
+    }
+}
+
+fn renderExpr(
+    buf: *std.ArrayList(u8),
+    params: *std.ArrayList(Value),
+    alloc: std.mem.Allocator,
+    dialect: Dialect,
+    expr: Expr,
+    qualify: bool,
+) !void {
+    switch (expr) {
+        .column => |c| try quoteColumn(buf, alloc, dialect, qualify, c.table, c.name),
+        .param => |value| {
+            try params.append(alloc, value);
+            try writeBound(buf, alloc, dialect, params.items.len, value);
+        },
+        .call => |fn_| {
+            if (!validFunction(fn_.name)) return error.InvalidFunction;
+            try buf.appendSlice(alloc, fn_.name);
+            try buf.append(alloc, '(');
+            for (fn_.args, 0..) |arg, i| {
+                if (i > 0) try buf.appendSlice(alloc, ", ");
+                try renderExpr(buf, params, alloc, dialect, arg, qualify);
+            }
+            try buf.append(alloc, ')');
+        },
+    }
+}
+
+fn renderAdxExpr(
+    buf: *std.ArrayList(u8),
+    params: *std.ArrayList(Value),
+    alloc: std.mem.Allocator,
+    expr: Expr,
+) !void {
+    switch (expr) {
+        .column => |c| try Dialect.adx.writeIdent(buf, alloc, c.name),
+        .param => |value| {
+            try params.append(alloc, value);
+            try Dialect.adx.writePlaceholder(buf, alloc, params.items.len);
+        },
+        .call => |fn_| {
+            if (!validFunction(fn_.name)) return error.InvalidFunction;
+            try buf.appendSlice(alloc, fn_.name);
+            try buf.append(alloc, '(');
+            for (fn_.args, 0..) |arg, i| {
+                if (i > 0) try buf.appendSlice(alloc, ", ");
+                try renderAdxExpr(buf, params, alloc, arg);
+            }
+            try buf.append(alloc, ')');
+        },
     }
 }
 
@@ -256,23 +412,35 @@ fn renderCondition(
 ) !void {
     switch (c) {
         .leaf => |p| {
-            try quoteColumn(buf, alloc, qualify, p.table, p.column);
+            try quoteColumn(buf, alloc, dialect, qualify, p.table, p.column);
             if (p.op.takesValue()) {
-                try buf.print(alloc, " {s} ", .{p.op.sql()});
+                const op = if (dialect == .cosmos and p.op == .ne) "!=" else p.op.sql();
+                try buf.print(alloc, " {s} ", .{op});
                 try params.append(alloc, p.value);
-                try dialect.writePlaceholder(buf, alloc, params.items.len);
+                try writeBound(buf, alloc, dialect, params.items.len, p.value);
             } else {
                 try buf.print(alloc, " {s}", .{p.op.sql()});
             }
         },
+        .compare => |cmp_| {
+            try renderExpr(buf, params, alloc, dialect, cmp_.left, qualify);
+            if (cmp_.op.takesValue()) {
+                const right = cmp_.right orelse return error.MissingValue;
+                const op = if (dialect == .cosmos and cmp_.op == .ne) "!=" else cmp_.op.sql();
+                try buf.print(alloc, " {s} ", .{op});
+                try renderExpr(buf, params, alloc, dialect, right, qualify);
+            } else {
+                try buf.print(alloc, " {s}", .{cmp_.op.sql()});
+            }
+        },
         .membership => |m| {
             if (m.values.len == 0) return error.EmptyInList;
-            try quoteColumn(buf, alloc, qualify, m.table, m.column);
+            try quoteColumn(buf, alloc, dialect, qualify, m.table, m.column);
             try buf.print(alloc, " {s}IN (", .{if (m.negated) "NOT " else ""});
             for (m.values, 0..) |value, i| {
                 if (i > 0) try buf.appendSlice(alloc, ", ");
                 try params.append(alloc, value);
-                try dialect.writePlaceholder(buf, alloc, params.items.len);
+                try writeBound(buf, alloc, dialect, params.items.len, value);
             }
             try buf.append(alloc, ')');
         },
@@ -345,6 +513,11 @@ pub const NamedColumn = struct {
     name: []const u8,
 };
 
+const GroupKey = union(enum) {
+    column: NamedColumn,
+    expr: Expr,
+};
+
 pub const Projection = union(enum) {
     column: NamedColumn,
     aggregate: struct {
@@ -352,19 +525,40 @@ pub const Projection = union(enum) {
         column: ?NamedColumn = null, // null => COUNT(*)
         alias: ?[]const u8 = null,
     },
+    expr: struct {
+        body: Expr,
+        alias: ?[]const u8 = null,
+    },
 
-    fn render(self: Projection, buf: *std.ArrayList(u8), alloc: std.mem.Allocator, qualify: bool) !void {
+    fn render(
+        self: Projection,
+        buf: *std.ArrayList(u8),
+        params: *std.ArrayList(Value),
+        alloc: std.mem.Allocator,
+        dialect: Dialect,
+        qualify: bool,
+    ) !void {
         switch (self) {
-            .column => |c| try quoteColumn(buf, alloc, qualify, c.table, c.name),
+            .column => |c| try quoteColumn(buf, alloc, dialect, qualify, c.table, c.name),
+            .expr => |e| {
+                try renderExpr(buf, params, alloc, dialect, e.body, qualify);
+                if (e.alias) |al| {
+                    try buf.appendSlice(alloc, " AS ");
+                    try dialect.writeIdent(buf, alloc, al);
+                }
+            },
             .aggregate => |a| {
                 if (a.column) |c| {
                     try buf.print(alloc, "{s}(", .{a.func.sql()});
-                    try quoteColumn(buf, alloc, qualify, c.table, c.name);
+                    try quoteColumn(buf, alloc, dialect, qualify, c.table, c.name);
                     try buf.append(alloc, ')');
                 } else {
                     try buf.print(alloc, "{s}(*)", .{a.func.sql()});
                 }
-                if (a.alias) |al| try buf.print(alloc, " AS \"{s}\"", .{al});
+                if (a.alias) |al| {
+                    try buf.appendSlice(alloc, " AS ");
+                    try dialect.writeIdent(buf, alloc, al);
+                }
             },
         }
     }
@@ -430,7 +624,7 @@ fn Select(comptime tables: anytype) type {
         from: []const u8,
         projections: std.ArrayList(Projection) = .empty,
         preds: std.ArrayList(Condition) = .empty,
-        groups: std.ArrayList(NamedColumn) = .empty,
+        groups: std.ArrayList(GroupKey) = .empty,
         havings: std.ArrayList(Condition) = .empty,
         orders: std.ArrayList(OrderBy) = .empty,
         joins: std.ArrayList(JoinAttachment) = .empty,
@@ -439,12 +633,15 @@ fn Select(comptime tables: anytype) type {
         err: ?anyerror = null,
 
         pub fn deinit(self: *Self) void {
+            for (self.projections.items) |p| if (p == .expr) freeExpr(self.alloc, p.expr.body);
             self.projections.deinit(self.alloc);
             for (self.preds.items) |c| freeCondition(self.alloc, c);
             self.preds.deinit(self.alloc);
+            for (self.groups.items) |g| if (g == .expr) freeExpr(self.alloc, g.expr);
             self.groups.deinit(self.alloc);
             for (self.havings.items) |c| freeCondition(self.alloc, c);
             self.havings.deinit(self.alloc);
+            for (self.orders.items) |o| if (o.expr) |e| freeExpr(self.alloc, e);
             self.orders.deinit(self.alloc);
             for (self.joins.items) |j| self.alloc.free(j.pairs);
             self.joins.deinit(self.alloc);
@@ -482,6 +679,23 @@ fn Select(comptime tables: anytype) type {
             return self;
         }
 
+        /// Project an expression, optionally aliased: `pickExpr(call("lower", &.{columnOf(users.email)}), "email")`.
+        pub fn pickExpr(self: *Self, expr: Expr, alias: ?[]const u8) *Self {
+            if (!exprInScope(tables, expr)) {
+                self.err = error.ColumnNotInScope;
+                return self;
+            }
+            const owned = cloneExpr(self.alloc, expr) catch |e| {
+                self.err = e;
+                return self;
+            };
+            self.projections.append(self.alloc, .{ .expr = .{ .body = owned, .alias = alias } }) catch |e| {
+                freeExpr(self.alloc, owned);
+                self.err = e;
+            };
+            return self;
+        }
+
         pub fn where(self: *Self, condition: Condition) *Self {
             const owned = cloneCondition(self.alloc, condition) catch |e| {
                 self.err = e;
@@ -501,7 +715,24 @@ fn Select(comptime tables: anytype) type {
 
         pub fn groupBy(self: *Self, comptime col: Column) *Self {
             comptime requireColumn(tables, col);
-            self.groups.append(self.alloc, .{ .table = col.table, .name = col.name }) catch |e| {
+            self.groups.append(self.alloc, .{ .column = .{ .table = col.table, .name = col.name } }) catch |e| {
+                self.err = e;
+            };
+            return self;
+        }
+
+        /// Group by an expression, such as `call("lower", &.{columnOf(users.email)})`.
+        pub fn groupByExpr(self: *Self, expr: Expr) *Self {
+            if (!exprInScope(tables, expr)) {
+                self.err = error.ColumnNotInScope;
+                return self;
+            }
+            const owned = cloneExpr(self.alloc, expr) catch |e| {
+                self.err = e;
+                return self;
+            };
+            self.groups.append(self.alloc, .{ .expr = owned }) catch |e| {
+                freeExpr(self.alloc, owned);
                 self.err = e;
             };
             return self;
@@ -530,6 +761,23 @@ fn Select(comptime tables: anytype) type {
         pub fn orderBy(self: *Self, comptime col: Column, descending: bool) *Self {
             comptime requireColumn(tables, col);
             self.orders.append(self.alloc, .{ .table = col.table, .column = col.name, .descending = descending }) catch |e| {
+                self.err = e;
+            };
+            return self;
+        }
+
+        /// Order by an expression. Ascending omits ASC. `true` writes DESC.
+        pub fn orderByExpr(self: *Self, expr: Expr, descending: bool) *Self {
+            if (!exprInScope(tables, expr)) {
+                self.err = error.ColumnNotInScope;
+                return self;
+            }
+            const owned = cloneExpr(self.alloc, expr) catch |e| {
+                self.err = e;
+                return self;
+            };
+            self.orders.append(self.alloc, .{ .descending = descending, .expr = owned }) catch |e| {
+                freeExpr(self.alloc, owned);
                 self.err = e;
             };
             return self;
@@ -615,6 +863,7 @@ fn Select(comptime tables: anytype) type {
 
         pub fn toSql(self: *Self, dialect: Dialect) !Rendered {
             if (self.err) |e| return e;
+            if (dialect == .adx) return self.toKql();
 
             var buf: std.ArrayList(u8) = .empty;
             errdefer buf.deinit(self.alloc);
@@ -627,24 +876,31 @@ fn Select(comptime tables: anytype) type {
             } else {
                 for (self.projections.items, 0..) |p, i| {
                     if (i > 0) try buf.appendSlice(self.alloc, ", ");
-                    try p.render(&buf, self.alloc, qualify);
+                    try p.render(&buf, &params, self.alloc, dialect, qualify);
                 }
             }
-            try buf.print(self.alloc, " FROM \"{s}\"", .{self.from});
+            try buf.appendSlice(self.alloc, " FROM ");
+            try dialect.writeIdent(&buf, self.alloc, self.from);
+            if (dialect == .cosmos) {
+                try buf.appendSlice(self.alloc, " AS ");
+                try dialect.writeIdent(&buf, self.alloc, self.from);
+            }
 
             for (self.joins.items) |joined| {
-                try buf.print(self.alloc, " {s} JOIN \"{s}\" ON ", .{
+                try buf.print(self.alloc, " {s} JOIN ", .{
                     if (joined.kind == .inner) "INNER" else "LEFT",
-                    joined.table,
                 });
+                try dialect.writeIdent(&buf, self.alloc, joined.table);
+                if (dialect == .cosmos) {
+                    try buf.appendSlice(self.alloc, " AS ");
+                    try dialect.writeIdent(&buf, self.alloc, joined.table);
+                }
+                try buf.appendSlice(self.alloc, " ON ");
                 for (joined.pairs, 0..) |pair, i| {
                     if (i > 0) try buf.appendSlice(self.alloc, " AND ");
-                    try buf.print(self.alloc, "\"{s}\".\"{s}\" = \"{s}\".\"{s}\"", .{
-                        pair.left_table,
-                        pair.left_column,
-                        pair.right_table,
-                        pair.right_column,
-                    });
+                    try quoteColumn(&buf, self.alloc, dialect, true, pair.left_table, pair.left_column);
+                    try buf.appendSlice(self.alloc, " = ");
+                    try quoteColumn(&buf, self.alloc, dialect, true, pair.right_table, pair.right_column);
                 }
             }
 
@@ -654,7 +910,10 @@ fn Select(comptime tables: anytype) type {
                 try buf.appendSlice(self.alloc, " GROUP BY ");
                 for (self.groups.items, 0..) |g, i| {
                     if (i > 0) try buf.appendSlice(self.alloc, ", ");
-                    try quoteColumn(&buf, self.alloc, qualify, g.table, g.name);
+                    switch (g) {
+                        .column => |c| try quoteColumn(&buf, self.alloc, dialect, qualify, c.table, c.name),
+                        .expr => |e| try renderExpr(&buf, &params, self.alloc, dialect, e, qualify),
+                    }
                 }
             }
 
@@ -664,14 +923,92 @@ fn Select(comptime tables: anytype) type {
                 try buf.appendSlice(self.alloc, " ORDER BY ");
                 for (self.orders.items, 0..) |o, i| {
                     if (i > 0) try buf.appendSlice(self.alloc, ", ");
-                    try quoteColumn(&buf, self.alloc, qualify, o.table, o.column);
+                    if (o.expr) |e| {
+                        try renderExpr(&buf, &params, self.alloc, dialect, e, qualify);
+                    } else {
+                        try quoteColumn(&buf, self.alloc, dialect, qualify, o.table, o.column);
+                    }
                     if (o.descending) try buf.appendSlice(self.alloc, " DESC");
                 }
             }
 
-            // LIMIT/OFFSET are integers, safe to inline as literals.
-            if (self.limit_val) |n| try buf.print(self.alloc, " LIMIT {d}", .{n});
-            if (self.offset_val) |n| try buf.print(self.alloc, " OFFSET {d}", .{n});
+            // Limit and offset are integers, safe to inline as literals.
+            try writeRowLimit(&buf, self.alloc, dialect, self.limit_val, self.offset_val);
+
+            return .{
+                .sql = try buf.toOwnedSlice(self.alloc),
+                .params = try params.toOwnedSlice(self.alloc),
+            };
+        }
+
+        /// Azure Data Explorer. Joins, grouping, and aggregates are not
+        /// written: those KQL forms are a different statement.
+        fn toKql(self: *Self) !Rendered {
+            if (self.joins.items.len != 0 or self.groups.items.len != 0 or self.havings.items.len != 0) {
+                return error.StatementUnsupported;
+            }
+            for (self.projections.items) |p| {
+                if (p == .aggregate) return error.StatementUnsupported;
+            }
+
+            var body: std.ArrayList(u8) = .empty;
+            defer body.deinit(self.alloc);
+            var params: std.ArrayList(Value) = .empty;
+            errdefer params.deinit(self.alloc);
+
+            if (self.preds.items.len > 0) {
+                try body.appendSlice(self.alloc, " | where ");
+                for (self.preds.items, 0..) |c, i| {
+                    if (i > 0) try body.appendSlice(self.alloc, " and ");
+                    try renderAdxCondition(&body, &params, self.alloc, c);
+                }
+            }
+            if (self.orders.items.len > 0) {
+                try body.appendSlice(self.alloc, " | order by ");
+                for (self.orders.items, 0..) |o, i| {
+                    if (i > 0) try body.appendSlice(self.alloc, ", ");
+                    if (o.expr) |e| {
+                        try renderAdxExpr(&body, &params, self.alloc, e);
+                    } else {
+                        try Dialect.adx.writeIdent(&body, self.alloc, o.column);
+                    }
+                    if (o.descending) try body.appendSlice(self.alloc, " desc");
+                }
+            }
+            if (self.offset_val) |n| {
+                try body.print(self.alloc, " | serialize rn = row_number() | where rn > {d}", .{n});
+            }
+            if (self.limit_val) |n| try body.print(self.alloc, " | take {d}", .{n});
+            if (self.projections.items.len > 0) {
+                try body.appendSlice(self.alloc, " | project ");
+                for (self.projections.items, 0..) |p, i| {
+                    if (i > 0) try body.appendSlice(self.alloc, ", ");
+                    switch (p) {
+                        .column => |c| try Dialect.adx.writeIdent(&body, self.alloc, c.name),
+                        .aggregate => unreachable,
+                        .expr => |e| {
+                            if (e.alias) |al| {
+                                try Dialect.adx.writeIdent(&body, self.alloc, al);
+                                try body.appendSlice(self.alloc, " = ");
+                            }
+                            try renderAdxExpr(&body, &params, self.alloc, e.body);
+                        },
+                    }
+                }
+            }
+
+            var buf: std.ArrayList(u8) = .empty;
+            errdefer buf.deinit(self.alloc);
+            if (params.items.len > 0) {
+                try buf.appendSlice(self.alloc, "declare query_parameters(");
+                for (params.items, 0..) |value, i| {
+                    if (i > 0) try buf.appendSlice(self.alloc, ", ");
+                    try buf.print(self.alloc, "p{d}:{s}", .{ i + 1, adxParamType(value) });
+                }
+                try buf.appendSlice(self.alloc, ");\n");
+            }
+            try Dialect.adx.writeIdent(&buf, self.alloc, self.from);
+            try buf.appendSlice(self.alloc, body.items);
 
             return .{
                 .sql = try buf.toOwnedSlice(self.alloc),
@@ -681,15 +1018,173 @@ fn Select(comptime tables: anytype) type {
     };
 }
 
+fn adxParamType(value: Value) []const u8 {
+    return switch (value) {
+        .int => "long",
+        .real => "real",
+        .text => "string",
+        .boolean => "bool",
+        .blob, .nul => "dynamic",
+    };
+}
+
+fn renderAdxCondition(
+    buf: *std.ArrayList(u8),
+    params: *std.ArrayList(Value),
+    alloc: std.mem.Allocator,
+    c: Condition,
+) !void {
+    switch (c) {
+        .compare => |cmp_| {
+            if (cmp_.op == .is_null or cmp_.op == .is_not_null) {
+                try buf.appendSlice(alloc, if (cmp_.op == .is_null) "isnull(" else "isnotnull(");
+                try renderAdxExpr(buf, params, alloc, cmp_.left);
+                try buf.append(alloc, ')');
+                return;
+            }
+            try renderAdxExpr(buf, params, alloc, cmp_.left);
+            const op: []const u8 = switch (cmp_.op) {
+                .eq => "==",
+                .ne => "!=",
+                .lt => "<",
+                .lte => "<=",
+                .gt => ">",
+                .gte => ">=",
+                .like => "matches regex",
+                .is_null, .is_not_null => unreachable,
+            };
+            try buf.print(alloc, " {s} ", .{op});
+            try renderAdxExpr(buf, params, alloc, cmp_.right orelse return error.MissingValue);
+        },
+        .leaf => |p| {
+            if (p.op == .is_null or p.op == .is_not_null) {
+                try buf.appendSlice(alloc, if (p.op == .is_null) "isnull(" else "isnotnull(");
+                try Dialect.adx.writeIdent(buf, alloc, p.column);
+                try buf.append(alloc, ')');
+                return;
+            }
+            try Dialect.adx.writeIdent(buf, alloc, p.column);
+            const op: []const u8 = switch (p.op) {
+                .eq => "==",
+                .ne => "!=",
+                .lt => "<",
+                .lte => "<=",
+                .gt => ">",
+                .gte => ">=",
+                .like => "matches regex",
+                .is_null, .is_not_null => unreachable,
+            };
+            try buf.print(alloc, " {s} ", .{op});
+            try params.append(alloc, p.value);
+            try Dialect.adx.writePlaceholder(buf, alloc, params.items.len);
+        },
+        .membership => |m| {
+            if (m.values.len == 0) return error.EmptyInList;
+            try Dialect.adx.writeIdent(buf, alloc, m.column);
+            try buf.appendSlice(alloc, if (m.negated) " !in (" else " in (");
+            for (m.values, 0..) |value, i| {
+                if (i > 0) try buf.appendSlice(alloc, ", ");
+                try params.append(alloc, value);
+                try Dialect.adx.writePlaceholder(buf, alloc, params.items.len);
+            }
+            try buf.append(alloc, ')');
+        },
+        .all, .any => |kids| {
+            if (kids.len == 0) {
+                try buf.appendSlice(alloc, Dialect.adx.constant(c == .all));
+                return;
+            }
+            const joiner = if (c == .all) " and " else " or ";
+            try buf.append(alloc, '(');
+            for (kids, 0..) |k, i| {
+                if (i > 0) try buf.appendSlice(alloc, joiner);
+                try renderAdxCondition(buf, params, alloc, k);
+            }
+            try buf.append(alloc, ')');
+        },
+        .not => |child| {
+            try buf.appendSlice(alloc, "not (");
+            try renderAdxCondition(buf, params, alloc, child.*);
+            try buf.append(alloc, ')');
+        },
+    }
+}
+
+fn clickHouseParamType(value: Value) []const u8 {
+    return switch (value) {
+        .int => "Int64",
+        .real => "Float64",
+        .text, .blob => "String",
+        .boolean => "Bool",
+        .nul => "Nullable(String)",
+    };
+}
+
+/// ClickHouse parameters are `{pN: Type}` from the bound value. The other
+/// dialects stay on `Dialect.writePlaceholder`, which only has the index.
+fn writeBound(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, index: usize, value: Value) !void {
+    if (dialect == .clickhouse) {
+        try buf.print(alloc, "{{p{d}: {s}}}", .{ index, clickHouseParamType(value) });
+        return;
+    }
+    try dialect.writePlaceholder(buf, alloc, index);
+}
+
+fn writeRowLimit(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, limit_val: ?i64, offset_val: ?i64) !void {
+    switch (dialect) {
+        // Oracle has no LIMIT. The row-limiting clause is OFFSET, then FETCH.
+        .oracle => {
+            if (offset_val) |n| try buf.print(alloc, " OFFSET {d} ROWS", .{n});
+            if (limit_val) |n| try buf.print(alloc, " FETCH NEXT {d} ROWS ONLY", .{n});
+        },
+        // Db2 requires a fetch immediately after OFFSET. Offset alone fetches
+        // through the largest BIGINT.
+        .db2 => {
+            if (offset_val) |n| {
+                try buf.print(alloc, " OFFSET {d} ROWS FETCH NEXT {d} ROWS ONLY", .{ n, limit_val orelse std.math.maxInt(i64) });
+            } else if (limit_val) |n| {
+                try buf.print(alloc, " FETCH FIRST {d} ROWS ONLY", .{n});
+            }
+        },
+        .sqlite, .postgres, .mysql, .mariadb, .clickhouse, .bigquery => {
+            if (limit_val) |n| try buf.print(alloc, " LIMIT {d}", .{n});
+            if (offset_val) |n| try buf.print(alloc, " OFFSET {d}", .{n});
+        },
+        // OFFSET and LIMIT are one clause. A limit alone starts at 0.
+        // An offset alone has no defined LIMIT, so it is refused.
+        .cosmos => {
+            if (offset_val != null and limit_val == null) return error.LimitRequired;
+            if (limit_val) |n| try buf.print(alloc, " OFFSET {d} LIMIT {d}", .{ offset_val orelse 0, n });
+        },
+        .adx => {},
+    }
+}
+
 fn conditionInScope(comptime tables: anytype, c: Condition) bool {
     switch (c) {
         .leaf => |p| return p.table.len == 0 or tableAllowed(tables, p.table),
+        .compare => |cmp_| {
+            if (!exprInScope(tables, cmp_.left)) return false;
+            if (cmp_.right) |right| return exprInScope(tables, right);
+            return true;
+        },
         .membership => |m| return m.table.len == 0 or tableAllowed(tables, m.table),
         .all, .any => |kids| {
             for (kids) |k| if (!conditionInScope(tables, k)) return false;
             return true;
         },
         .not => |child| return conditionInScope(tables, child.*),
+    }
+}
+
+fn exprInScope(comptime tables: anytype, expr: Expr) bool {
+    switch (expr) {
+        .column => |c| return c.table.len == 0 or tableAllowed(tables, c.table),
+        .param => return true,
+        .call => |fn_| {
+            for (fn_.args) |arg| if (!exprInScope(tables, arg)) return false;
+            return true;
+        },
     }
 }
 
@@ -751,6 +1246,7 @@ pub const InsertBuilder = struct {
 
     pub fn toSql(self: *InsertBuilder, dialect: Dialect) !Rendered {
         if (self.err) |e| return e;
+        if (dialect == .cosmos or dialect == .adx) return error.StatementUnsupported;
         if (self.rows.items.len == 0) return error.NoValues;
 
         const columns = self.rows.items[0];
@@ -761,10 +1257,12 @@ pub const InsertBuilder = struct {
         var params: std.ArrayList(Value) = .empty;
         errdefer params.deinit(self.alloc);
 
-        try buf.print(self.alloc, "INSERT INTO \"{s}\" (", .{self.table_name});
+        try buf.appendSlice(self.alloc, "INSERT INTO ");
+        try dialect.writeIdent(&buf, self.alloc, self.table_name);
+        try buf.appendSlice(self.alloc, " (");
         for (columns, 0..) |a, i| {
             if (i > 0) try buf.appendSlice(self.alloc, ", ");
-            try buf.print(self.alloc, "\"{s}\"", .{a.column});
+            try dialect.writeIdent(&buf, self.alloc, a.column);
         }
         try buf.appendSlice(self.alloc, ") VALUES ");
 
@@ -777,16 +1275,17 @@ pub const InsertBuilder = struct {
                 if (!std.mem.eql(u8, a.column, columns[ci].column)) return error.RowShapeMismatch;
                 if (ci > 0) try buf.appendSlice(self.alloc, ", ");
                 try params.append(self.alloc, a.value);
-                try dialect.writePlaceholder(&buf, self.alloc, params.items.len);
+                try writeBound(&buf, self.alloc, dialect, params.items.len, a.value);
             }
             try buf.append(self.alloc, ')');
         }
 
         if (self.returning_cols.items.len > 0) {
+            if (!dialect.supportsReturning()) return error.ReturningUnsupported;
             try buf.appendSlice(self.alloc, " RETURNING ");
             for (self.returning_cols.items, 0..) |c, i| {
                 if (i > 0) try buf.appendSlice(self.alloc, ", ");
-                try buf.print(self.alloc, "\"{s}\"", .{c});
+                try dialect.writeIdent(&buf, self.alloc, c);
             }
         }
 
@@ -837,6 +1336,7 @@ pub const UpdateBuilder = struct {
 
     pub fn toSql(self: *UpdateBuilder, dialect: Dialect) !Rendered {
         if (self.err) |e| return e;
+        if (dialect == .cosmos or dialect == .adx) return error.StatementUnsupported;
         if (self.assignments.items.len == 0) return error.NoValues;
 
         var buf: std.ArrayList(u8) = .empty;
@@ -844,12 +1344,15 @@ pub const UpdateBuilder = struct {
         var params: std.ArrayList(Value) = .empty;
         errdefer params.deinit(self.alloc);
 
-        try buf.print(self.alloc, "UPDATE \"{s}\" SET ", .{self.table_name});
+        try buf.appendSlice(self.alloc, "UPDATE ");
+        try dialect.writeIdent(&buf, self.alloc, self.table_name);
+        try buf.appendSlice(self.alloc, " SET ");
         for (self.assignments.items, 0..) |a, i| {
             if (i > 0) try buf.appendSlice(self.alloc, ", ");
-            try buf.print(self.alloc, "\"{s}\" = ", .{a.column});
+            try dialect.writeIdent(&buf, self.alloc, a.column);
+            try buf.appendSlice(self.alloc, " = ");
             try params.append(self.alloc, a.value);
-            try dialect.writePlaceholder(&buf, self.alloc, params.items.len);
+            try writeBound(&buf, self.alloc, dialect, params.items.len, a.value);
         }
 
         try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, false);
@@ -892,13 +1395,15 @@ pub const DeleteBuilder = struct {
 
     pub fn toSql(self: *DeleteBuilder, dialect: Dialect) !Rendered {
         if (self.err) |e| return e;
+        if (dialect == .cosmos or dialect == .adx) return error.StatementUnsupported;
 
         var buf: std.ArrayList(u8) = .empty;
         errdefer buf.deinit(self.alloc);
         var params: std.ArrayList(Value) = .empty;
         errdefer params.deinit(self.alloc);
 
-        try buf.print(self.alloc, "DELETE FROM \"{s}\"", .{self.table_name});
+        try buf.appendSlice(self.alloc, "DELETE FROM ");
+        try dialect.writeIdent(&buf, self.alloc, self.table_name);
         try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, false);
 
         return .{
@@ -919,6 +1424,11 @@ const test_users = schema.table("users", struct {
     email: Column = schema.text().notNull().unique(),
     name: Column = schema.text(),
     age: Column = schema.integer(),
+});
+
+const test_posts = schema.table("posts", struct {
+    id: Column = schema.integer().primaryKey(),
+    author_id: Column = schema.integer(),
 });
 
 test "select with where, order and limit" {
@@ -1074,6 +1584,129 @@ test "aggregate functions over a column" {
         "SELECT AVG(\"age\") AS \"avg_age\", MAX(\"age\") FROM \"users\"",
         r.sql,
     );
+}
+
+test "function calls stay parameterized in select, filter, group, and order" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    const email = columnOf(test_users.email);
+    const name = columnOf(test_users.name);
+    const lowered = call("lower", &.{ call("trim", &.{email}) });
+    var r = try q.pickExpr(lowered, "email")
+        .where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(call("length", &.{name}), true)
+        .toSql(.sqlite);
+    defer r.deinit(alloc);
+
+    try std.testing.expectEqualStrings(
+        "SELECT lower(trim(\"email\")) AS \"email\" FROM \"users\" " ++
+            "WHERE lower(trim(\"email\")) = ? " ++
+            "GROUP BY lower(trim(\"email\")) " ++
+            "ORDER BY length(\"name\") DESC",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 1), r.params.len);
+    try std.testing.expectEqualStrings("a@b.co", r.params[0].text);
+
+    var pg = select(alloc, test_users);
+    defer pg.deinit();
+    var pg_sql = try pg.where(cmp(call("lower", &.{email}), .eq, bound(.{ .text = "a@b.co" }))).toSql(.postgres);
+    defer pg_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE lower(\"email\") = $1", pg_sql.sql);
+
+    var ch = select(alloc, test_users);
+    defer ch.deinit();
+    var ch_sql = try ch.where(cmp(call("lower", &.{email}), .eq, bound(.{ .text = "a@b.co" }))).toSql(.clickhouse);
+    defer ch_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM `users` WHERE lower(`email`) = {p1: String}", ch_sql.sql);
+
+    var cosmos_q = select(alloc, test_users);
+    defer cosmos_q.deinit();
+    var cosmos_sql = try cosmos_q.where(cmp(call("lower", &.{email}), .ne, bound(.{ .text = "a@b.co" }))).toSql(.cosmos);
+    defer cosmos_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM users AS users WHERE lower(users.email) != @p1",
+        cosmos_sql.sql,
+    );
+
+    var adx_q = select(alloc, test_users);
+    defer adx_q.deinit();
+    var adx_sql = try adx_q.pickExpr(call("tolower", &.{email}), "email")
+        .where(cmp(call("tolower", &.{email}), .eq, bound(.{ .text = "a@b.co" })))
+        .orderByExpr(call("strlen", &.{email}), true)
+        .toSql(.adx);
+    defer adx_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "declare query_parameters(p1:string);\n" ++
+            "users | where tolower(email) == p1 | order by strlen(email) desc | project email = tolower(email)",
+        adx_sql.sql,
+    );
+
+    var mysql_q = select(alloc, test_users);
+    defer mysql_q.deinit();
+    var mysql_sql = try mysql_q.pickExpr(lowered, "email").where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" }))).groupByExpr(lowered).orderByExpr(call("length", &.{name}), true).toSql(.mysql);
+    defer mysql_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT lower(trim(`email`)) AS `email` FROM `users` WHERE lower(trim(`email`)) = ? GROUP BY lower(trim(`email`)) ORDER BY length(`name`) DESC",
+        mysql_sql.sql,
+    );
+
+    var oracle_q = select(alloc, test_users);
+    defer oracle_q.deinit();
+    var oracle_sql = try oracle_q.pickExpr(lowered, "email").where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" }))).groupByExpr(lowered).orderByExpr(call("length", &.{name}), true).toSql(.oracle);
+    defer oracle_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT lower(trim(\"email\")) AS \"email\" FROM \"users\" WHERE lower(trim(\"email\")) = :1 GROUP BY lower(trim(\"email\")) ORDER BY length(\"name\") DESC",
+        oracle_sql.sql,
+    );
+
+    var db2_q = select(alloc, test_users);
+    defer db2_q.deinit();
+    var db2_sql = try db2_q.pickExpr(lowered, "email").where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" }))).groupByExpr(lowered).orderByExpr(call("length", &.{name}), true).toSql(.db2);
+    defer db2_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(r.sql, db2_sql.sql);
+
+    var click_full = select(alloc, test_users);
+    defer click_full.deinit();
+    var click_full_sql = try click_full.pickExpr(lowered, "email").where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" }))).groupByExpr(lowered).orderByExpr(call("length", &.{name}), true).toSql(.clickhouse);
+    defer click_full_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT lower(trim(`email`)) AS `email` FROM `users` WHERE lower(trim(`email`)) = {p1: String} GROUP BY lower(trim(`email`)) ORDER BY length(`name`) DESC",
+        click_full_sql.sql,
+    );
+
+    var bq = select(alloc, test_users);
+    defer bq.deinit();
+    var bq_sql = try bq.pickExpr(lowered, "email").where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" }))).groupByExpr(lowered).orderByExpr(call("length", &.{name}), true).toSql(.bigquery);
+    defer bq_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT lower(trim(`email`)) AS `email` FROM `users` WHERE lower(trim(`email`)) = @p1 GROUP BY lower(trim(`email`)) ORDER BY length(`name`) DESC",
+        bq_sql.sql,
+    );
+
+    var cosmos_full = select(alloc, test_users);
+    defer cosmos_full.deinit();
+    var cosmos_full_sql = try cosmos_full.pickExpr(lowered, "email").where(cmp(lowered, .eq, bound(.{ .text = "a@b.co" }))).groupByExpr(lowered).orderByExpr(call("length", &.{name}), true).toSql(.cosmos);
+    defer cosmos_full_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT lower(trim(users.email)) AS email FROM users AS users WHERE lower(trim(users.email)) = @p1 GROUP BY lower(trim(users.email)) ORDER BY length(users.name) DESC",
+        cosmos_full_sql.sql,
+    );
+
+    var bad = select(alloc, test_users);
+    defer bad.deinit();
+    try std.testing.expectError(error.InvalidFunction, bad.where(cmp(call("lower(", &.{email}), .eq, bound(.{ .text = "a" }))).toSql(.sqlite));
+
+    var scope = select(alloc, test_users);
+    defer scope.deinit();
+    try std.testing.expectError(error.ColumnNotInScope, scope.where(cmp(columnOf(test_posts.id), .eq, bound(.{ .int = 1 }))).toSql(.sqlite));
+
+    var grouped = select(alloc, test_users);
+    defer grouped.deinit();
+    try std.testing.expectError(error.StatementUnsupported, grouped.groupByExpr(lowered).toSql(.adx));
 }
 
 test "multi-row insert" {
@@ -1598,4 +2231,298 @@ test "postgres numbers membership values and renders empty groups as booleans" {
     var re = try empty.where(or_(&.{})).toSql(.postgres);
     defer re.deinit(alloc);
     try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE FALSE", re.sql);
+}
+
+test "mysql and mariadb quote identifiers with backticks and bind with question marks" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(eq(test_users.email, .{ .text = "a@b.co" })).toSql(.mysql);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM `users` WHERE `email` = ?", r.sql);
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    var ri = try ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })})
+        .returning(&.{test_users.id})
+        .toSql(.mariadb);
+    defer ri.deinit(alloc);
+    try std.testing.expectEqualStrings("INSERT INTO `users` (`email`) VALUES (?) RETURNING `id`", ri.sql);
+
+    var denied = insert(alloc, test_users);
+    defer denied.deinit();
+    _ = denied.values(&.{set(test_users.email, .{ .text = "a@b.co" })}).returning(&.{test_users.id});
+    try std.testing.expectError(error.ReturningUnsupported, denied.toSql(.mysql));
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.mysql);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM `users` WHERE FALSE", re.sql);
+}
+
+test "comparisons render their operators and bind only the values" {
+    const alloc = std.testing.allocator;
+    var q = select(alloc, test_users);
+    defer q.deinit();
+
+    var r = try q.where(and_(&.{
+        like(test_users.email, .{ .text = "%@b.co" }),
+        lt(test_users.age, .{ .int = 10 }),
+        gt(test_users.age, .{ .int = 1 }),
+        lte(test_users.age, .{ .int = 9 }),
+        ne(test_users.name, .{ .text = "Ada" }),
+        isNull(test_users.name),
+        isNotNull(test_users.email),
+    })).toSql(.sqlite);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" WHERE (\"email\" LIKE ? AND \"age\" < ? AND \"age\" > ? AND \"age\" <= ? AND \"name\" <> ? AND \"name\" IS NULL AND \"email\" IS NOT NULL)",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 5), r.params.len);
+}
+
+test "oracle update and delete number placeholders" {
+    const alloc = std.testing.allocator;
+
+    var upd = update(alloc, test_users);
+    defer upd.deinit();
+    var ru = try upd.set(&.{set(test_users.name, .{ .text = "N" })}).where(eq(test_users.id, .{ .int = 7 })).toSql(.oracle);
+    defer ru.deinit(alloc);
+    try std.testing.expectEqualStrings("UPDATE \"users\" SET \"name\" = :1 WHERE \"id\" = :2", ru.sql);
+
+    var del = delete(alloc, test_users);
+    defer del.deinit();
+    var rd = try del.where(eq(test_users.email, .{ .text = "a@b.co" })).toSql(.oracle);
+    defer rd.deinit(alloc);
+    try std.testing.expectEqualStrings("DELETE FROM \"users\" WHERE \"email\" = :1", rd.sql);
+
+    var shifted = select(alloc, test_users);
+    defer shifted.deinit();
+    var offset_sql = try shifted.offset(3).toSql(.oracle);
+    defer offset_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" OFFSET 3 ROWS", offset_sql.sql);
+}
+
+test "oracle binds with colon numbers and limits with FETCH" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(eq(test_users.email, .{ .text = "a@b.co" })).limit(5).offset(3).toSql(.oracle);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" WHERE \"email\" = :1 OFFSET 3 ROWS FETCH NEXT 5 ROWS ONLY",
+        r.sql,
+    );
+
+    var limited = select(alloc, test_users);
+    defer limited.deinit();
+    var limit_sql = try limited.limit(5).toSql(.oracle);
+    defer limit_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" FETCH NEXT 5 ROWS ONLY", limit_sql.sql);
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })}).returning(&.{test_users.id});
+    try std.testing.expectError(error.ReturningUnsupported, ins.toSql(.oracle));
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.oracle);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE FALSE", re.sql);
+}
+
+test "clickhouse binds typed parameters and limits with LIMIT OFFSET" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(and_(&.{
+        eq(test_users.email, .{ .text = "a@b.co" }),
+        eq(test_users.age, .{ .int = 3 }),
+        eq(test_users.age, .{ .real = 1.5 }),
+        eq(test_users.name, .{ .boolean = true }),
+        eq(test_users.email, .{ .blob = "ab" }),
+        eq(test_users.name, .nul),
+    })).limit(5).offset(3).toSql(.clickhouse);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM `users` WHERE (`email` = {p1: String} AND `age` = {p2: Int64} AND `age` = {p3: Float64} AND `name` = {p4: Bool} AND `email` = {p5: String} AND `name` = {p6: Nullable(String)}) LIMIT 5 OFFSET 3",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 6), r.params.len);
+
+    var members = select(alloc, test_users);
+    defer members.deinit();
+    var rl = try members.where(inList(test_users.id, &.{ .{ .int = 1 }, .{ .int = 2 } })).toSql(.clickhouse);
+    defer rl.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM `users` WHERE `id` IN ({p1: Int64}, {p2: Int64})", rl.sql);
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })}).returning(&.{test_users.id});
+    try std.testing.expectError(error.ReturningUnsupported, ins.toSql(.clickhouse));
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.clickhouse);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM `users` WHERE false", re.sql);
+}
+
+test "db2 binds with question marks and limits with FETCH" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(eq(test_users.email, .{ .text = "a@b.co" })).limit(5).offset(3).toSql(.db2);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" WHERE \"email\" = ? OFFSET 3 ROWS FETCH NEXT 5 ROWS ONLY",
+        r.sql,
+    );
+
+    var limited = select(alloc, test_users);
+    defer limited.deinit();
+    var limit_sql = try limited.limit(5).toSql(.db2);
+    defer limit_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" FETCH FIRST 5 ROWS ONLY", limit_sql.sql);
+
+    var shifted = select(alloc, test_users);
+    defer shifted.deinit();
+    var offset_sql = try shifted.offset(3).toSql(.db2);
+    defer offset_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM \"users\" OFFSET 3 ROWS FETCH NEXT 9223372036854775807 ROWS ONLY",
+        offset_sql.sql,
+    );
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })}).returning(&.{test_users.id});
+    try std.testing.expectError(error.ReturningUnsupported, ins.toSql(.db2));
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.db2);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM \"users\" WHERE FALSE", re.sql);
+}
+
+test "bigquery binds named parameters and limits with LIMIT" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(eq(test_users.email, .{ .text = "a@b.co" })).limit(5).offset(3).toSql(.bigquery);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM `users` WHERE `email` = @p1 LIMIT 5 OFFSET 3",
+        r.sql,
+    );
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })}).returning(&.{test_users.id});
+    try std.testing.expectError(error.ReturningUnsupported, ins.toSql(.bigquery));
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.bigquery);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM `users` WHERE FALSE", re.sql);
+}
+
+test "cosmos qualifies properties, pairs offset with limit, and refuses DML" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(eq(test_users.email, .{ .text = "a@b.co" })).limit(5).offset(3).toSql(.cosmos);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM users AS users WHERE users.email = @p1 OFFSET 3 LIMIT 5",
+        r.sql,
+    );
+
+    var limited = select(alloc, test_users);
+    defer limited.deinit();
+    var limit_sql = try limited.limit(5).toSql(.cosmos);
+    defer limit_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM users AS users OFFSET 0 LIMIT 5", limit_sql.sql);
+
+    var shifted = select(alloc, test_users);
+    defer shifted.deinit();
+    try std.testing.expectError(error.LimitRequired, shifted.offset(3).toSql(.cosmos));
+
+    var differed = select(alloc, test_users);
+    defer differed.deinit();
+    var ne_sql = try differed.where(ne(test_users.name, .{ .text = "a" })).toSql(.cosmos);
+    defer ne_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM users AS users WHERE users.name != @p1", ne_sql.sql);
+
+    var empty = select(alloc, test_users);
+    defer empty.deinit();
+    var re = try empty.where(or_(&.{})).toSql(.cosmos);
+    defer re.deinit(alloc);
+    try std.testing.expectEqualStrings("SELECT * FROM users AS users WHERE false", re.sql);
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })});
+    try std.testing.expectError(error.StatementUnsupported, ins.toSql(.cosmos));
+}
+
+test "adx renders KQL with a parameter declaration" {
+    const alloc = std.testing.allocator;
+
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    var r = try q.where(eq(test_users.email, .{ .text = "a@b.co" })).limit(5).offset(3).toSql(.adx);
+    defer r.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "declare query_parameters(p1:string);\nusers | where email == p1 | serialize rn = row_number() | where rn > 3 | take 5",
+        r.sql,
+    );
+    try std.testing.expectEqual(@as(usize, 1), r.params.len);
+
+    var plain = select(alloc, test_users);
+    defer plain.deinit();
+    var bare = try plain.toSql(.adx);
+    defer bare.deinit(alloc);
+    try std.testing.expectEqualStrings("users", bare.sql);
+
+    var filtered = select(alloc, test_users);
+    defer filtered.deinit();
+    var pred = try filtered.where(and_(&.{
+        isNull(test_users.name),
+        like(test_users.email, .{ .text = "a.*" }),
+    })).toSql(.adx);
+    defer pred.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "declare query_parameters(p1:string);\nusers | where (isnull(name) and email matches regex p1)",
+        pred.sql,
+    );
+
+    var membership = select(alloc, test_users);
+    defer membership.deinit();
+    var listed_sql = try membership.where(notIn(test_users.age, &.{ .{ .int = 1 }, .{ .int = 2 } })).toSql(.adx);
+    defer listed_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "declare query_parameters(p1:long, p2:long);\nusers | where age !in (p1, p2)",
+        listed_sql.sql,
+    );
+
+    var joined = select(alloc, test_posts).join(test_users, &.{.{ test_users.id, test_posts.author_id }});
+    defer joined.deinit();
+    try std.testing.expectError(error.StatementUnsupported, joined.toSql(.adx));
+
+    var ins = insert(alloc, test_users);
+    defer ins.deinit();
+    _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })});
+    try std.testing.expectError(error.StatementUnsupported, ins.toSql(.adx));
 }

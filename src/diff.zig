@@ -82,7 +82,7 @@ fn writeChangedWarning(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialec
             "-- WARNING: column \"{s}\".\"{s}\" changed; SQLite needs a table rebuild — review manually.\n",
             .{ table, column },
         ),
-        .postgres => try buf.print(
+        .postgres, .mysql, .mariadb, .oracle, .clickhouse, .db2, .bigquery, .cosmos, .adx => try buf.print(
             alloc,
             "-- WARNING: column \"{s}\".\"{s}\" changed; zorm does not alter existing columns — review manually.\n",
             .{ table, column },
@@ -108,15 +108,41 @@ fn indexChanged(a: IndexSnap, b: IndexSnap) bool {
     return false;
 }
 
-fn createIndexSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, idx: IndexSnap) !void {
+fn createIndexSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, idx: IndexSnap) !void {
+    if (dialect == .cosmos or dialect == .adx) {
+        try buf.print(alloc, "-- {s} has no CREATE INDEX.\n", .{if (dialect == .cosmos) "Cosmos DB" else "Azure Data Explorer"});
+        return;
+    }
     try buf.appendSlice(alloc, "CREATE ");
-    if (idx.unique) try buf.appendSlice(alloc, "UNIQUE ");
-    try buf.print(alloc, "INDEX \"{s}\" ON \"{s}\" (", .{ idx.name, idx.table });
+    if (idx.unique and dialect != .clickhouse and dialect != .bigquery) try buf.appendSlice(alloc, "UNIQUE ");
+    try buf.appendSlice(alloc, "INDEX ");
+    try dialect.writeIdent(buf, alloc, idx.name);
+    try buf.appendSlice(alloc, " ON ");
+    try dialect.writeIdent(buf, alloc, idx.table);
+    try buf.appendSlice(alloc, " (");
     for (idx.columns, 0..) |c, i| {
         if (i > 0) try buf.appendSlice(alloc, ", ");
-        try buf.print(alloc, "\"{s}\"", .{c});
+        try dialect.writeIdent(buf, alloc, c);
     }
-    try buf.appendSlice(alloc, ");\n");
+    try dialect.writeIndexTail(buf, alloc);
+    try buf.append(alloc, '\n');
+}
+
+fn dropIndexSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, idx: IndexSnap) !void {
+    if (dialect == .cosmos or dialect == .adx) {
+        try buf.print(alloc, "-- {s} has no DROP INDEX.\n", .{if (dialect == .cosmos) "Cosmos DB" else "Azure Data Explorer"});
+        return;
+    }
+    try buf.appendSlice(alloc, "DROP INDEX ");
+    try dialect.writeIdent(buf, alloc, idx.name);
+    switch (dialect) {
+        .sqlite, .postgres, .oracle, .db2 => {},
+        .mysql, .mariadb, .clickhouse, .bigquery, .cosmos, .adx => {
+            try buf.appendSlice(alloc, " ON ");
+            try dialect.writeIdent(buf, alloc, idx.table);
+        },
+    }
+    try buf.appendSlice(alloc, ";\n");
 }
 
 fn keysDiffer(a: []const []const u8, b: []const []const u8) bool {
@@ -138,23 +164,56 @@ fn changedKeyColumn(old_key: []const []const u8, new_key: []const []const u8) []
     return old_key[0];
 }
 
+fn columnMarkedKey(columns: []const ColumnSnap) bool {
+    for (columns) |col| if (col.primary_key) return true;
+    return false;
+}
+
 fn createTableSnap(buf: *std.ArrayList(u8), alloc: std.mem.Allocator, dialect: Dialect, table: TableSnap) !void {
-    try buf.print(alloc, "CREATE TABLE \"{s}\" (\n", .{table.name});
+    if (dialect == .cosmos) {
+        try buf.print(alloc, "-- Cosmos DB has no SQL DDL. Container \"{s}\" is not created here.\n", .{table.name});
+        return;
+    }
+    if (dialect == .adx) {
+        try buf.appendSlice(alloc, ".create table ");
+        try dialect.writeIdent(buf, alloc, table.name);
+        try buf.appendSlice(alloc, " (");
+        for (table.columns, 0..) |col, i| {
+            if (i > 0) try buf.appendSlice(alloc, ", ");
+            try renderColumnSnap(buf, alloc, dialect, col);
+        }
+        try buf.appendSlice(alloc, ")\n");
+        return;
+    }
+    // A column that already says PRIMARY KEY is the key. ClickHouse then
+    // orders by that column and does not repeat a table-level PRIMARY KEY.
+    const emit_table_key = table.primary_key.len > 0 and !(dialect == .clickhouse and columnMarkedKey(table.columns));
+    try buf.appendSlice(alloc, "CREATE TABLE ");
+    try dialect.writeIdent(buf, alloc, table.name);
+    try buf.appendSlice(alloc, " (\n");
     for (table.columns, 0..) |col, i| {
         try buf.appendSlice(alloc, "  ");
         try renderColumnSnap(buf, alloc, dialect, col);
-        if (i + 1 < table.columns.len or table.primary_key.len > 0) try buf.appendSlice(alloc, ",");
+        if (i + 1 < table.columns.len or emit_table_key) try buf.appendSlice(alloc, ",");
         try buf.append(alloc, '\n');
     }
-    if (table.primary_key.len > 0) {
+    if (emit_table_key) {
         try buf.appendSlice(alloc, "  PRIMARY KEY (");
         for (table.primary_key, 0..) |name, i| {
             if (i > 0) try buf.appendSlice(alloc, ", ");
-            try buf.print(alloc, "\"{s}\"", .{name});
+            try dialect.writeIdent(buf, alloc, name);
         }
-        try buf.appendSlice(alloc, ")\n");
+        try buf.appendSlice(alloc, ")");
+        if (dialect == .bigquery) try buf.appendSlice(alloc, " NOT ENFORCED");
+        try buf.append(alloc, '\n');
     }
-    try buf.appendSlice(alloc, ");\n");
+    var column_order: std.ArrayList([]const u8) = .empty;
+    defer column_order.deinit(alloc);
+    if ((dialect == .clickhouse or dialect == .bigquery) and table.primary_key.len == 0) {
+        for (table.columns) |col| if (col.primary_key) try column_order.append(alloc, col.name);
+    }
+    const order = if (dialect == .bigquery and emit_table_key) &.{ } else if (table.primary_key.len > 0) table.primary_key else column_order.items;
+    try dialect.writeCreateTableEnd(buf, alloc, order, true);
 }
 
 /// Generate the migration SQL from `old` to `new`. Returns an empty string
@@ -166,7 +225,17 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot, dialect:
     // Dropped tables.
     for (old.tables) |ot| {
         if (findTable(new, ot.name) == null) {
-            try buf.print(alloc, "DROP TABLE \"{s}\";\n", .{ot.name});
+            if (dialect == .cosmos) {
+                try buf.print(alloc, "-- Cosmos DB has no SQL DDL. Container \"{s}\" is not dropped here.\n", .{ot.name});
+            } else if (dialect == .adx) {
+                try buf.appendSlice(alloc, ".drop table ");
+                try dialect.writeIdent(&buf, alloc, ot.name);
+                try buf.append(alloc, '\n');
+            } else {
+                try buf.appendSlice(alloc, "DROP TABLE ");
+                try dialect.writeIdent(&buf, alloc, ot.name);
+                try buf.appendSlice(alloc, ";\n");
+            }
         }
     }
 
@@ -187,9 +256,19 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot, dialect:
         for (nt.columns) |nc| {
             const oc = findColumn(ot, nc.name);
             if (oc == null) {
-                try buf.print(alloc, "ALTER TABLE \"{s}\" ADD COLUMN ", .{nt.name});
-                try renderColumnSnap(&buf, alloc, dialect, nc);
-                try buf.appendSlice(alloc, ";\n");
+                if (dialect == .cosmos or dialect == .adx) {
+                    try buf.print(alloc, "-- {s} column \"{s}\".\"{s}\" is not added here — review manually.\n", .{
+                        if (dialect == .cosmos) "Cosmos DB" else "Azure Data Explorer",
+                        nt.name,
+                        nc.name,
+                    });
+                } else {
+                    try buf.appendSlice(alloc, "ALTER TABLE ");
+                    try dialect.writeIdent(&buf, alloc, nt.name);
+                    try buf.appendSlice(alloc, " ADD COLUMN ");
+                    try renderColumnSnap(&buf, alloc, dialect, nc);
+                    try buf.appendSlice(alloc, ";\n");
+                }
             } else if (columnChanged(oc.?, nc)) {
                 try writeChangedWarning(&buf, alloc, dialect, nt.name, nc.name);
             }
@@ -198,7 +277,19 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot, dialect:
         // Dropped columns.
         for (ot.columns) |oc| {
             if (findColumn(nt, oc.name) == null) {
-                try buf.print(alloc, "ALTER TABLE \"{s}\" DROP COLUMN \"{s}\";\n", .{ nt.name, oc.name });
+                if (dialect == .cosmos or dialect == .adx) {
+                    try buf.print(alloc, "-- {s} column \"{s}\".\"{s}\" is not dropped here — review manually.\n", .{
+                        if (dialect == .cosmos) "Cosmos DB" else "Azure Data Explorer",
+                        nt.name,
+                        oc.name,
+                    });
+                } else {
+                    try buf.appendSlice(alloc, "ALTER TABLE ");
+                    try dialect.writeIdent(&buf, alloc, nt.name);
+                    try buf.appendSlice(alloc, " DROP COLUMN ");
+                    try dialect.writeIdent(&buf, alloc, oc.name);
+                    try buf.appendSlice(alloc, ";\n");
+                }
             }
         }
     }
@@ -207,7 +298,7 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot, dialect:
     for (old.indexes) |ox| {
         const nx = findIndex(new, ox.name);
         if (nx == null or indexChanged(ox, nx.?)) {
-            try buf.print(alloc, "DROP INDEX \"{s}\";\n", .{ox.name});
+            try dropIndexSnap(&buf, alloc, dialect, ox);
         }
     }
 
@@ -215,7 +306,7 @@ pub fn generate(alloc: std.mem.Allocator, old: Snapshot, new: Snapshot, dialect:
     for (new.indexes) |nx| {
         const ox = findIndex(old, nx.name);
         if (ox == null or indexChanged(ox.?, nx)) {
-            try createIndexSnap(&buf, alloc, nx);
+            try createIndexSnap(&buf, alloc, dialect, nx);
         }
     }
 
@@ -563,4 +654,100 @@ test "postgres migration renders identity keys, BOOLEAN defaults and its own war
     const warn = try generate(alloc, .{ .tables = &.{old} }, .{ .tables = &.{new} }, .postgres);
     defer alloc.free(warn);
     try std.testing.expect(std.mem.indexOf(u8, warn, "-- WARNING: column \"users\".\"email\" changed; zorm does not alter existing columns") != null);
+}
+
+test "mysql migration quotes with backticks and drops an index on its table" {
+    const alloc = std.testing.allocator;
+    const created: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} }, .mysql);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE `users` (\n" ++
+            "  `id` INTEGER PRIMARY KEY AUTO_INCREMENT,\n" ++
+            "  `email` TEXT NOT NULL UNIQUE\n" ++
+            ");\n",
+        sql,
+    );
+
+    const ix: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = false };
+    const with_index: Snapshot = .{ .tables = &.{created}, .indexes = &.{ix} };
+    const dropped = try generate(alloc, with_index, .{ .tables = &.{created} }, .mariadb);
+    defer alloc.free(dropped);
+    try std.testing.expectEqualStrings("DROP INDEX `by_email` ON `users`;\n", dropped);
+}
+
+test "oracle migration uses VARCHAR2 and drops an index by name" {
+    const alloc = std.testing.allocator;
+    const created: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} }, .oracle);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE \"users\" (\n" ++
+            "  \"id\" INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n" ++
+            "  \"email\" VARCHAR2(4000) NOT NULL UNIQUE\n" ++
+            ");\n",
+        sql,
+    );
+
+    const ix: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = false };
+    const with_index: Snapshot = .{ .tables = &.{created}, .indexes = &.{ix} };
+    const dropped = try generate(alloc, with_index, .{ .tables = &.{created} }, .oracle);
+    defer alloc.free(dropped);
+    try std.testing.expectEqualStrings("DROP INDEX \"by_email\";\n", dropped);
+}
+
+test "clickhouse migration uses MergeTree, a skipping index, and the review warning" {
+    const alloc = std.testing.allocator;
+    const created: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} }, .clickhouse);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE `users` (\n" ++
+            "  `id` Int64 PRIMARY KEY,\n" ++
+            "  `email` String NOT NULL\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY `id`;\n",
+        sql,
+    );
+
+    const ix: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = true };
+    const with_index: Snapshot = .{ .tables = &.{created}, .indexes = &.{ix} };
+    const added = try generate(alloc, .{ .tables = &.{created} }, with_index, .clickhouse);
+    defer alloc.free(added);
+    try std.testing.expectEqualStrings(
+        "CREATE INDEX `by_email` ON `users` (`email`) TYPE minmax GRANULARITY 1;\n",
+        added,
+    );
+    const dropped = try generate(alloc, with_index, .{ .tables = &.{created} }, .clickhouse);
+    defer alloc.free(dropped);
+    try std.testing.expectEqualStrings("DROP INDEX `by_email` ON `users`;\n", dropped);
+
+    var changed_email = c_email;
+    changed_email.unique = false;
+    const old: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const new: TableSnap = .{ .name = "users", .columns = &.{ c_id, changed_email } };
+    const warn = try generate(alloc, .{ .tables = &.{old} }, .{ .tables = &.{new} }, .clickhouse);
+    defer alloc.free(warn);
+    try std.testing.expect(std.mem.indexOf(u8, warn, "-- WARNING: column \"users\".\"email\" changed; zorm does not alter existing columns") != null);
+}
+
+test "db2 migration uses BIGINT and drops an index by name" {
+    const alloc = std.testing.allocator;
+    const created: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const sql = try generate(alloc, snapshot.empty, .{ .tables = &.{created} }, .db2);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE \"users\" (\n" ++
+            "  \"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n" ++
+            "  \"email\" VARCHAR(1000) NOT NULL UNIQUE\n" ++
+            ");\n",
+        sql,
+    );
+
+    const ix: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = false };
+    const with_index: Snapshot = .{ .tables = &.{created}, .indexes = &.{ix} };
+    const dropped = try generate(alloc, with_index, .{ .tables = &.{created} }, .db2);
+    defer alloc.free(dropped);
+    try std.testing.expectEqualStrings("DROP INDEX \"by_email\";\n", dropped);
 }

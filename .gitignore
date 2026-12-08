@@ -1,5 +1,6 @@
 .zig-cache/
 zig-out/
+kcov-output/
 .moon/cache/
 apps/site/node_modules/
 apps/site/dist/

@@ -1,7 +1,7 @@
 ---
 import CodeBlock from "../components/CodeBlock.astro";
 import DialectCode from "../components/DialectCode.astro";
-import DialectSwitch from "../components/DialectSwitch.astro";
+import DialectCard from "../components/DialectCard.astro";
 import ForDialect from "../components/ForDialect.astro";
 import Breadcrumbs from "../components/Breadcrumbs.astro";
 import Base from "../layouts/Base.astro";
@@ -31,15 +31,51 @@ const executorCopy = `const report = try zorm.applyMigrations(
 
 const paramsSqliteCopy = `SELECT * FROM "users" WHERE "id" IN (?, ?, ?)`;
 const paramsPgCopy = `SELECT * FROM "users" WHERE "id" IN ($1, $2, $3)`;
+const paramsMyCopy = "SELECT * FROM `users` WHERE `id` IN (?, ?, ?)";
+const paramsOracleCopy = `SELECT * FROM "users" WHERE "id" IN (:1, :2, :3)`;
+const paramsClickCopy = "SELECT * FROM `users` WHERE `id` IN ({p1: Int64}, {p2: Int64}, {p3: Int64})";
+const paramsBqCopy = "SELECT * FROM `users` WHERE `id` IN (@p1, @p2, @p3)";
+const paramsCosmosCopy = "SELECT * FROM users AS users WHERE users.id IN (@p1, @p2, @p3)";
+const paramsAdxCopy = `declare query_parameters(p1:long, p2:long, p3:long);
+users
+| where id in (p1, p2, p3)`;
 
 const warningSqliteCopy = `-- WARNING: column "users"."email" changed; SQLite needs a table rebuild — review manually.`;
 const warningPgCopy = `-- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.`;
 
 const renderedPgCopy = renderedCopy.replaceAll(".sqlite", ".postgres").replace("= ?", "= $1");
+const renderedMyCopy = renderedCopy.replaceAll(".sqlite", ".mysql").replaceAll('"users"', "`users`").replaceAll('"email"', "`email`");
+const renderedMariaCopy = renderedMyCopy.replaceAll(".mysql", ".mariadb");
+const renderedOracleCopy = renderedCopy.replaceAll(".sqlite", ".oracle").replace("= ?", "= :1");
+const renderedClickCopy = renderedCopy.replaceAll(".sqlite", ".clickhouse").replaceAll('"users"', "`users`").replaceAll('"email"', "`email`").replace("= ?", "= {p1: String}");
+const renderedDb2Copy = renderedCopy.replaceAll(".sqlite", ".db2");
+const renderedBqCopy = renderedCopy.replaceAll(".sqlite", ".bigquery").replaceAll('"users"', "`users`").replaceAll('"email"', "`email`").replace("= ?", "= @p1");
+const renderedCosmosCopy = renderedCopy.replaceAll(".sqlite", ".cosmos").replace(
+  'SELECT * FROM "users" WHERE "email" = ?',
+  "SELECT * FROM users AS users WHERE users.email = @p1",
+);
+const renderedAdxCopy = renderedCopy.replaceAll(".sqlite", ".adx").replace(
+  'SELECT * FROM "users" WHERE "email" = ?',
+  "declare query_parameters(p1:string); users | where email == p1",
+);
 const rendered = highlight(renderedCopy, "zig");
 const renderedPg = highlight(renderedPgCopy, "zig");
+const renderedMy = highlight(renderedMyCopy, "zig");
+const renderedMaria = highlight(renderedMariaCopy, "zig");
+const renderedOracle = highlight(renderedOracleCopy, "zig");
+const renderedClick = highlight(renderedClickCopy, "zig");
+const renderedDb2 = highlight(renderedDb2Copy, "zig");
+const renderedBq = highlight(renderedBqCopy, "zig");
+const renderedCosmos = highlight(renderedCosmosCopy, "zig");
+const renderedAdx = highlight(renderedAdxCopy, "zig");
 const paramsSqlite = highlight(paramsSqliteCopy, "sql");
 const paramsPg = highlight(paramsPgCopy, "sql");
+const paramsMy = highlight(paramsMyCopy, "sql");
+const paramsOracle = highlight(paramsOracleCopy, "sql");
+const paramsClick = highlight(paramsClickCopy, "sql");
+const paramsBq = highlight(paramsBqCopy, "sql");
+const paramsCosmos = highlight(paramsCosmosCopy, "sql");
+const paramsAdx = highlight(paramsAdxCopy, "sql");
 const warningSqlite = highlight(warningSqliteCopy, "sql");
 const warningPg = highlight(warningPgCopy, "sql");
 ---
@@ -72,7 +108,7 @@ const warningPg = highlight(warningPgCopy, "sql");
   <article class="prose">
     <Breadcrumbs page="Reference" initial="toSql" />
     <h1 class="sr-only">Reference</h1>
-    <DialectSwitch />
+    <DialectCard />
 
     <h2 id="to-sql">toSql</h2>
     <p>
@@ -80,6 +116,14 @@ const warningPg = highlight(warningPgCopy, "sql");
     </p>
     <ForDialect dialect="sqlite"><CodeBlock label="Render and run" copy={renderedCopy} code={rendered} /></ForDialect>
     <ForDialect dialect="postgres"><CodeBlock label="Render and run" copy={renderedPgCopy} code={renderedPg} /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="Render and run" copy={renderedMyCopy} code={renderedMy} /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="Render and run" copy={renderedMariaCopy} code={renderedMaria} /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="Render and run" copy={renderedOracleCopy} code={renderedOracle} /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="Render and run" copy={renderedClickCopy} code={renderedClick} /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="Render and run" copy={renderedDb2Copy} code={renderedDb2} /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="Render and run" copy={renderedBqCopy} code={renderedBq} /></ForDialect>
+    <ForDialect dialect="cosmos"><CodeBlock label="Render and run" copy={renderedCosmosCopy} code={renderedCosmos} /></ForDialect>
+    <ForDialect dialect="adx"><CodeBlock label="Render and run" copy={renderedAdxCopy} code={renderedAdx} /></ForDialect>
     <p>
       <span class="mono">Rendered</span> owns both slices. Free them with <span class="mono">deinit</span> and the allocator you built the query with. <span class="mono">select</span>, <span class="mono">insert</span>, <span class="mono">update</span> and delete builders all end in <span class="mono">toSql</span>.
     </p>
@@ -95,28 +139,60 @@ const warningPg = highlight(warningPgCopy, "sql");
     </p>
     <p>
       <ForDialect dialect="sqlite">SQLite and D1 write <span class="mono">?</span> for every value.</ForDialect>
+      <ForDialect dialect="mysql">MySQL writes <span class="mono">?</span> for every value.</ForDialect>
+      <ForDialect dialect="mariadb">MariaDB writes <span class="mono">?</span> for every value.</ForDialect>
+      <ForDialect dialect="db2">Db2 writes <span class="mono">?</span> for every value.</ForDialect>
       <ForDialect dialect="postgres">PostgreSQL writes <span class="mono">$1</span>, <span class="mono">$2</span>, … numbered in order.</ForDialect>
+      <ForDialect dialect="oracle">Oracle writes <span class="mono">:1</span>, <span class="mono">:2</span>, … numbered in order.</ForDialect>
+      <ForDialect dialect="clickhouse">ClickHouse writes <span class="mono">{"{p1: Int64}"}</span>, <span class="mono">{"{p2: String}"}</span>, … numbered in order, with the value's type after the colon. A null is <span class="mono">{"{pN: Nullable(String)}"}</span>.</ForDialect>
+      <ForDialect dialect="bigquery">BigQuery writes <span class="mono">@p1</span>, <span class="mono">@p2</span>, … numbered in order.</ForDialect>
+      <ForDialect dialect="cosmos">Azure Cosmos DB writes <span class="mono">@p1</span>, <span class="mono">@p2</span>, … numbered in order. A property is <span class="mono">users.email</span>, and the container is <span class="mono">users AS users</span>.</ForDialect>
+      <ForDialect dialect="adx">Azure Data Explorer writes <span class="mono">declare query_parameters(p1:string);</span> and the query names <span class="mono">p1</span>. Equality is <span class="mono">==</span>. A query with no parameters is the table name alone.</ForDialect>
     </p>
     <p>
       <span class="mono kw">IN</span> and <span class="mono kw">NOT IN</span> take one placeholder per value. An empty list returns <span class="mono">error.EmptyInList</span> instead of invalid SQL.
     </p>
     <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={paramsSqliteCopy} code={paramsSqlite} night /></ForDialect>
     <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={paramsPgCopy} code={paramsPg} night /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="SQL · MySQL" copy={paramsMyCopy} code={paramsMy} night /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="SQL · MariaDB" copy={paramsMyCopy} code={paramsMy} night /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="SQL · Oracle" copy={paramsOracleCopy} code={paramsOracle} night /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="SQL · ClickHouse" copy={paramsClickCopy} code={paramsClick} night /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="SQL · Db2" copy={paramsSqliteCopy} code={paramsSqlite} night /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="SQL · BigQuery" copy={paramsBqCopy} code={paramsBq} night /></ForDialect>
+    <ForDialect dialect="cosmos"><CodeBlock label="SQL · Azure Cosmos DB" copy={paramsCosmosCopy} code={paramsCosmos} night /></ForDialect>
+    <ForDialect dialect="adx"><CodeBlock label="KQL · Azure Data Explorer" copy={paramsAdxCopy} code={paramsAdx} night /></ForDialect>
 
     <h2 id="dialects">Dialects and targets</h2>
-    <p>
-      Every render function takes a dialect: <span class="mono">.sqlite</span>, which covers SQLite and Cloudflare D1, or <span class="mono">.postgres</span>. The declaration stays the same. Only the text changes.
-    </p>
+    <p>The declaration stays the same. Only the rendered text changes.</p>
+    <ForDialect dialect="sqlite"><p><span class="mono">.sqlite</span> covers SQLite and Cloudflare D1. Placeholders are <span class="mono">?</span>. Booleans are stored as <span class="mono kw">INTEGER</span>.</p></ForDialect>
+    <ForDialect dialect="postgres"><p><span class="mono">.postgres</span>. Placeholders are <span class="mono">$1</span>, <span class="mono">$2</span>, …. An integer primary key is <span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span>. Booleans are <span class="mono kw">BOOLEAN</span>.</p></ForDialect>
+    <ForDialect dialect="mysql"><p><span class="mono">.mysql</span>. Identifiers use backticks. An integer primary key is <span class="mono kw">AUTO_INCREMENT</span>. Indexes omit <span class="mono kw">IF NOT EXISTS</span>. <span class="mono kw">RETURNING</span> returns <span class="mono">error.ReturningUnsupported</span>.</p></ForDialect>
+    <ForDialect dialect="mariadb"><p><span class="mono">.mariadb</span>. Identifiers use backticks. An integer primary key is <span class="mono kw">AUTO_INCREMENT</span>. Booleans are <span class="mono kw">BOOLEAN</span>.</p></ForDialect>
+    <ForDialect dialect="oracle"><p><span class="mono">.oracle</span>. Placeholders are <span class="mono">:1</span>, <span class="mono">:2</span>, …. Text is <span class="mono kw">VARCHAR2(4000)</span>. <span class="mono kw">BOOLEAN</span> and <span class="mono kw">IF NOT EXISTS</span> are the 23ai spelling. <span class="mono kw">RETURNING</span> returns <span class="mono">error.ReturningUnsupported</span> because the clause needs <span class="mono kw">INTO</span>.</p></ForDialect>
+    <ForDialect dialect="clickhouse"><p><span class="mono">.clickhouse</span>. Placeholders are <span class="mono">{"{p1: Type}"}</span>. A table closes with <span class="mono kw">ENGINE = MergeTree()</span> and <span class="mono kw">ORDER BY</span> the key, or <span class="mono">tuple()</span> when the table has no key. <span class="mono kw">UNIQUE</span>, <span class="mono kw">REFERENCES</span>, and autoincrement are omitted. An index is a data skipping index.</p></ForDialect>
+    <ForDialect dialect="db2"><p><span class="mono">.db2</span>. Integers are <span class="mono kw">BIGINT</span> and text is <span class="mono kw">VARCHAR(1000)</span>. Indexes omit <span class="mono kw">IF NOT EXISTS</span>. A limit is <span class="mono kw">FETCH FIRST</span> n <span class="mono kw">ROWS ONLY</span>. A limit with an offset is <span class="mono kw">OFFSET</span> n <span class="mono kw">ROWS FETCH NEXT</span> m <span class="mono kw">ROWS ONLY</span>. An offset without a limit uses the largest <span class="mono kw">BIGINT</span> as the fetch count. <span class="mono kw">RETURNING</span> is unsupported: inserted rows are read from <span class="mono kw">FINAL TABLE</span>.</p></ForDialect>
+    <ForDialect dialect="bigquery"><p><span class="mono">.bigquery</span>. Placeholders are <span class="mono">@p1</span>. Integers are <span class="mono kw">INT64</span>, reals are <span class="mono kw">FLOAT64</span>, text is <span class="mono kw">STRING</span>, blobs are <span class="mono kw">BYTES</span>, and booleans are <span class="mono kw">BOOL</span>. A key is <span class="mono kw">PRIMARY KEY (…) NOT ENFORCED</span>. <span class="mono kw">UNIQUE</span>, <span class="mono kw">REFERENCES</span>, and autoincrement are omitted. <span class="mono kw">RETURNING</span> returns <span class="mono">error.ReturningUnsupported</span>.</p></ForDialect>
+    <ForDialect dialect="cosmos"><p><span class="mono">.cosmos</span> is the NoSQL SQL API. Identifiers are bare, a column is <span class="mono">table.column</span>, and <span class="mono">FROM</span> repeats the container as <span class="mono">name AS name</span>. Inequality is <span class="mono">!=</span>. <span class="mono kw">OFFSET</span> and <span class="mono kw">LIMIT</span> are one clause, so a limit starts at <span class="mono">OFFSET 0</span>. An offset without a limit returns <span class="mono">error.LimitRequired</span>. <span class="mono">createTable</span> and <span class="mono">createIndex</span> return <span class="mono">error.SchemaUnsupported</span>. Insert, update, and delete return <span class="mono">error.StatementUnsupported</span>.</p></ForDialect>
+    <ForDialect dialect="adx"><p><span class="mono">.adx</span> renders KQL. A table is <span class="mono">.create table name (col:type, ...)</span> with no <span class="mono kw">IF NOT EXISTS</span>. Integers are <span class="mono kw">long</span>, reals are <span class="mono kw">real</span>, text is <span class="mono kw">string</span>, blobs are <span class="mono kw">dynamic</span>, and booleans are <span class="mono kw">bool</span>. A filtered query starts with <span class="mono">declare query_parameters</span> when it has parameters. Equality is <span class="mono">==</span>, <span class="mono">LIKE</span> is <span class="mono">matches regex</span>, and a row limit is <span class="mono">| take</span>. An offset is <span class="mono">| serialize rn = row_number() | where rn &gt; n</span>. Joins, grouping, aggregates, indexes, and DML return <span class="mono">error.StatementUnsupported</span> or <span class="mono">error.SchemaUnsupported</span>.</p></ForDialect>
     <div class="table-scroll">
-      <table>
+      <table class="dialect-matrix">
         <thead>
-          <tr><th scope="col">Difference</th><th scope="col">SQLite and D1</th><th scope="col">PostgreSQL</th></tr>
+          <tr><th scope="col">Difference</th><th scope="col">SQLite and D1</th><th scope="col">PostgreSQL</th><th scope="col">MySQL</th><th scope="col">MariaDB</th><th scope="col">Oracle</th><th scope="col">ClickHouse</th><th scope="col">Db2</th><th scope="col">BigQuery</th><th scope="col">Cosmos</th><th scope="col">ADX</th></tr>
         </thead>
         <tbody>
-          <tr><td>Placeholders</td><td><span class="mono">?</span></td><td><span class="mono">$1</span>, <span class="mono">$2</span>, …</td></tr>
-          <tr><td>Boolean column</td><td><span class="mono kw">INTEGER</span></td><td><span class="mono kw">BOOLEAN</span></td></tr>
-          <tr><td>Auto-increment key</td><td><span class="mono kw">AUTOINCREMENT</span></td><td><span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span></td></tr>
-          <tr><td>Identifiers</td><td colspan="2">Always double-quoted</td></tr>
+          <tr><td>Placeholders</td><td><span class="mono">?</span></td><td><span class="mono">$1</span>, <span class="mono">$2</span>, …</td><td><span class="mono">?</span></td><td><span class="mono">?</span></td><td><span class="mono">:1</span>, <span class="mono">:2</span>, …</td><td><span class="mono">{"{p1: Type}"}</span></td><td><span class="mono">?</span></td><td><span class="mono">@p1</span>, <span class="mono">@p2</span>, …</td><td><span class="mono">@p1</span>, <span class="mono">@p2</span>, …</td><td><span class="mono">p1</span> in <span class="mono">declare query_parameters</span></td></tr>
+          <tr><td>Boolean column</td><td><span class="mono kw">INTEGER</span></td><td><span class="mono kw">BOOLEAN</span></td><td><span class="mono kw">BOOLEAN</span></td><td><span class="mono kw">BOOLEAN</span></td><td><span class="mono kw">BOOLEAN</span></td><td><span class="mono kw">Bool</span></td><td><span class="mono kw">BOOLEAN</span></td><td><span class="mono kw">BOOL</span></td><td><span class="mono kw">bool</span></td><td><span class="mono kw">bool</span></td></tr>
+          <tr><td>Text column</td><td><span class="mono kw">TEXT</span></td><td><span class="mono kw">TEXT</span></td><td><span class="mono kw">TEXT</span></td><td><span class="mono kw">TEXT</span></td><td><span class="mono kw">VARCHAR2(4000)</span></td><td><span class="mono kw">String</span></td><td><span class="mono kw">VARCHAR(1000)</span></td><td><span class="mono kw">STRING</span></td><td><span class="mono kw">string</span></td><td><span class="mono kw">string</span></td></tr>
+          <tr><td>Real column</td><td><span class="mono kw">REAL</span></td><td><span class="mono kw">DOUBLE PRECISION</span></td><td><span class="mono kw">DOUBLE</span></td><td><span class="mono kw">DOUBLE</span></td><td><span class="mono kw">BINARY_DOUBLE</span></td><td><span class="mono kw">Float64</span></td><td><span class="mono kw">DOUBLE</span></td><td><span class="mono kw">FLOAT64</span></td><td><span class="mono kw">number</span></td><td><span class="mono kw">real</span></td></tr>
+          <tr><td>Blob column</td><td><span class="mono kw">BLOB</span></td><td><span class="mono kw">BYTEA</span></td><td><span class="mono kw">BLOB</span></td><td><span class="mono kw">BLOB</span></td><td><span class="mono kw">BLOB</span></td><td><span class="mono kw">String</span></td><td><span class="mono kw">BLOB</span></td><td><span class="mono kw">BYTES</span></td><td><span class="mono kw">string</span></td><td><span class="mono kw">dynamic</span></td></tr>
+          <tr><td>Auto-increment key</td><td><span class="mono kw">AUTOINCREMENT</span></td><td><span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span></td><td><span class="mono kw">AUTO_INCREMENT</span></td><td><span class="mono kw">AUTO_INCREMENT</span></td><td><span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span></td><td>Omitted</td><td><span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span></td><td>Omitted. Key is <span class="mono kw">PRIMARY KEY (…) NOT ENFORCED</span></td><td>No SQL DDL. <span class="mono">error.SchemaUnsupported</span></td><td>Omitted. Columns are <span class="mono">name:type</span></td></tr>
+          <tr><td>Identifiers</td><td>Double quotes</td><td>Double quotes</td><td>Backticks</td><td>Backticks</td><td>Double quotes</td><td>Backticks</td><td>Double quotes</td><td>Backticks</td><td>Bare names</td><td>Bare names</td></tr>
+          <tr><td><span class="mono kw">CREATE INDEX IF NOT EXISTS</span></td><td>Emitted</td><td>Emitted</td><td>Omitted</td><td>Emitted</td><td>Emitted</td><td>Emitted, then <span class="mono kw">TYPE minmax GRANULARITY 1</span></td><td>Omitted</td><td>Emitted. <span class="mono kw">UNIQUE</span> omitted</td><td><span class="mono">error.SchemaUnsupported</span></td><td><span class="mono">error.SchemaUnsupported</span></td></tr>
+          <tr><td><span class="mono kw">RETURNING</span></td><td>Emitted</td><td>Emitted</td><td><span class="mono">error.ReturningUnsupported</span></td><td>Emitted</td><td><span class="mono">error.ReturningUnsupported</span></td><td><span class="mono">error.ReturningUnsupported</span></td><td><span class="mono">error.ReturningUnsupported</span></td><td><span class="mono">error.ReturningUnsupported</span></td><td><span class="mono">error.StatementUnsupported</span></td><td><span class="mono">error.StatementUnsupported</span></td></tr>
+          <tr><td><span class="mono kw">DROP INDEX</span></td><td>By name</td><td>By name</td><td>Name <span class="mono kw">ON</span> table</td><td>Name <span class="mono kw">ON</span> table</td><td>By name</td><td>Name <span class="mono kw">ON</span> table</td><td>By name</td><td>Name <span class="mono kw">ON</span> table</td><td>No index statement</td><td>No index statement</td></tr>
+          <tr><td>Row limit</td><td><span class="mono kw">LIMIT</span> / <span class="mono kw">OFFSET</span></td><td><span class="mono kw">LIMIT</span> / <span class="mono kw">OFFSET</span></td><td><span class="mono kw">LIMIT</span> / <span class="mono kw">OFFSET</span></td><td><span class="mono kw">LIMIT</span> / <span class="mono kw">OFFSET</span></td><td><span class="mono kw">OFFSET</span> n <span class="mono kw">ROWS FETCH NEXT</span> n <span class="mono kw">ROWS ONLY</span></td><td><span class="mono kw">LIMIT</span> / <span class="mono kw">OFFSET</span></td><td><span class="mono kw">FETCH FIRST</span> / <span class="mono kw">OFFSET</span> … <span class="mono kw">FETCH NEXT</span></td><td><span class="mono kw">LIMIT</span> / <span class="mono kw">OFFSET</span></td><td><span class="mono kw">OFFSET</span> n <span class="mono kw">LIMIT</span> n</td><td><span class="mono">| take</span>. Offset uses <span class="mono">row_number()</span></td></tr>
+          <tr><td>Journal timestamp</td><td><span class="mono kw">INTEGER</span></td><td><span class="mono kw">BIGINT</span></td><td><span class="mono kw">BIGINT</span></td><td><span class="mono kw">BIGINT</span></td><td><span class="mono kw">INTEGER</span></td><td><span class="mono kw">Int64</span></td><td><span class="mono kw">BIGINT</span></td><td><span class="mono kw">INT64</span></td><td>Comment. No journal table</td><td><span class="mono kw">long</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -130,6 +206,14 @@ const warningPg = highlight(warningPgCopy, "sql");
     </p>
     <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={warningSqliteCopy} code={warningSqlite} night /></ForDialect>
     <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="SQL · MySQL" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="SQL · MariaDB" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="SQL · Oracle" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="SQL · ClickHouse" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="SQL · Db2" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="SQL · BigQuery" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="cosmos"><CodeBlock label="SQL · Cosmos" copy={warningPgCopy} code={warningPg} night /></ForDialect>
+    <ForDialect dialect="adx"><CodeBlock label="KQL · ADX" copy={warningPgCopy} code={warningPg} night /></ForDialect>
     <p>
       Search each generated migration for <span class="mono">-- WARNING</span> before you apply it. Write the rebuild or the <span class="mono kw">ALTER TABLE</span> by hand, below the comment, then apply the tag as usual.
     </p>
@@ -153,10 +237,19 @@ const warningPg = highlight(warningPgCopy, "sql");
     if (crumb) crumb.textContent = link.textContent;
     document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
   };
+  const activationLine = () => {
+    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const margin = targets[0] ? parseFloat(getComputedStyle(targets[0]).scrollMarginTop) || 0 : 0;
+    return pad + margin + 1;
+  };
   const update = () => {
-    let current = targets[0];
-    for (const el of targets) {
-      if (el.getBoundingClientRect().top <= 120) current = el;
+    const line = activationLine();
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    let current = atBottom ? targets[targets.length - 1] : targets[0];
+    if (!atBottom) {
+      for (const el of targets) {
+        if (el.getBoundingClientRect().top <= line) current = el;
+      }
     }
     if (current) setActive(current.id);
   };
@@ -167,12 +260,19 @@ const warningPg = highlight(warningPgCopy, "sql");
     toggle?.setAttribute("aria-expanded", String(open));
   };
   toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
-  links.forEach((a) => a.addEventListener("click", () => setRail(false)));
+  links.forEach((a) =>
+    a.addEventListener("click", () => {
+      setRail(false);
+      const id = a.getAttribute("href")?.slice(1);
+      if (id) setActive(id);
+    }),
+  );
   const header = document.querySelector<HTMLElement>(".top");
   const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
   measure();
   window.addEventListener("resize", measure);
   window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("scrollend", update);
   window.addEventListener("hashchange", update);
   update();
 </script>

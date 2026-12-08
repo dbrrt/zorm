@@ -1,6 +1,6 @@
 ---
 import CodeBlock from "../components/CodeBlock.astro";
-import DialectSwitch from "../components/DialectSwitch.astro";
+import DialectCard from "../components/DialectCard.astro";
 import DialectCode from "../components/DialectCode.astro";
 import ForDialect from "../components/ForDialect.astro";
 import Breadcrumbs from "../components/Breadcrumbs.astro";
@@ -13,6 +13,18 @@ import {
   dialectArgCopy,
   createUsersPg,
   createUsersPgCopy,
+  createUsersMy,
+  createUsersMyCopy,
+  createUsersOracle,
+  createUsersOracleCopy,
+  createUsersClick,
+  createUsersClickCopy,
+  createUsersDb2,
+  createUsersDb2Copy,
+  createUsersBq,
+  createUsersBqCopy,
+  selectEmailSqlBq,
+  selectEmailSqlBqCopy,
   fetchCommand,
   fetchCommandHtml,
   imports,
@@ -23,6 +35,8 @@ import {
   joinQueryCopy,
   joinSql,
   joinSqlCopy,
+  joinSqlMy,
+  joinSqlMyCopy,
   migration,
   migrationCopy,
   pathDep,
@@ -35,13 +49,49 @@ import {
   selectEmailSqlCopy,
   selectEmailSqlPg,
   selectEmailSqlPgCopy,
+  selectEmailSqlMy,
+  selectEmailSqlMyCopy,
+  selectEmailSqlOracle,
+  selectEmailSqlOracleCopy,
+  selectEmailSqlClick,
+  selectEmailSqlClickCopy,
+  selectEmailSqlCosmos,
+  selectEmailSqlCosmosCopy,
+  createUsersAdx,
+  createUsersAdxCopy,
+  selectEmailSqlAdx,
+  selectEmailSqlAdxCopy,
+  joinSqlCosmos,
+  joinSqlCosmosCopy,
+  functionQueryCopy,
+  functionSql,
+  functionSqlCopy,
+  functionSqlPg,
+  functionSqlPgCopy,
+  functionSqlMy,
+  functionSqlMyCopy,
+  functionSqlOracle,
+  functionSqlOracleCopy,
+  functionSqlClick,
+  functionSqlClickCopy,
+  functionSqlBq,
+  functionSqlBqCopy,
+  functionSqlCosmos,
+  functionSqlCosmosCopy,
+  functionSqlAdx,
+  functionSqlAdxCopy,
 } from "../lib/samples";
 
-const sections: { id: string; label: string; children?: [string, string][] }[] = [
-  { id: "dialect", label: "Dialect" },
+const sections: { id: string; label: string; icon: string[]; children?: [string, string][] }[] = [
+  {
+    id: "dialect",
+    label: "Dialect",
+    icon: ["M8 3 4 7l4 4", "M4 7h16", "m16 21 4-4-4-4", "M20 17H4"],
+  },
   {
     id: "install",
     label: "Install",
+    icon: ["M12 3v12", "m7 10 5 5 5-5", "M5 21h14"],
     children: [
       ["fetch", "Fetch the package"],
       ["build-zig", "Add it to build.zig"],
@@ -51,6 +101,7 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
   {
     id: "declare",
     label: "Declare",
+    icon: ["M4 4h16v16H4z", "M4 9h16M4 14h16M10 4v16"],
     children: [
       ["tables", "Tables"],
       ["references", "References"],
@@ -60,14 +111,16 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
   {
     id: "query",
     label: "Query",
+    icon: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "m21 21-4.3-4.3"],
     children: [
       ["select", "Select and filter"],
       ["rendered-sql", "Rendered SQL"],
+      ["functions", "Functions"],
     ],
   },
-  { id: "join", label: "Join" },
-  { id: "migrate", label: "Migrate" },
-  { id: "rules", label: "Rules" },
+  { id: "join", label: "Join", icon: ["M18 18m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M6 6m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M6 21V9a9 9 0 0 0 9 9"] },
+  { id: "migrate", label: "Migrate", icon: ["M3 12a9 9 0 0 1 15.5-6.3L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-15.5 6.3L3 16", "M3 21v-5h5"] },
+  { id: "rules", label: "Rules", icon: ["M9 6h11M9 12h11M9 18h11", "m3 6 1.5 1.5L7 5", "M3 12l1.5 1.5L7 11", "M3 18l1.5 1.5L7 17"] },
 ];
 ---
 
@@ -84,9 +137,14 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     </button>
     <div class="rail-list">
     {
-      sections.map(({ id, label, children }) => (
+      sections.map(({ id, label, icon, children }) => (
         <div class="rail-group" data-section={id}>
-          <a class="rail-top" href={`#${id}`}>{label}</a>
+          <a class="rail-top" href={`#${id}`} data-label={label}>
+            <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              {icon.map((d) => <path d={d} />)}
+            </svg>
+            {label}
+          </a>
           {children && (
             <div class="rail-sub">
               {children.map(([cid, clabel]) => <a href={`#${cid}`}>{clabel}</a>)}
@@ -103,10 +161,8 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     <h1 class="sr-only">Guide</h1>
 
     <h2 id="dialect">Dialect</h2>
-    <p>
-      Every function that renders SQL takes a dialect argument: <span class="mono">.sqlite</span> or <span class="mono">.postgres</span>.
-    </p>
-    <DialectSwitch />
+    <p>Every function that renders SQL takes a dialect argument.</p>
+    <DialectCard />
     <DialectCode label="Dialect argument" copy={dialectArgCopy} />
 
     <h2 id="install">Install</h2>
@@ -118,11 +174,28 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     <CodeBlock label="Path dependency" copy={pathDepCopy} code={pathDep} />
 
     <h2 id="declare">Declare</h2>
-    <p>Each field is a column. <span class="mono">true</span> adds <span class="mono kw">IF NOT EXISTS</span>.</p>
+    <ForDialect dialect="sqlite"><p>Each field is a column. <span class="mono">true</span> adds <span class="mono kw">IF NOT EXISTS</span>.</p></ForDialect>
+    <ForDialect dialect="postgres"><p>Each field is a column. <span class="mono">true</span> adds <span class="mono kw">IF NOT EXISTS</span>. An integer primary key is <span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span>.</p></ForDialect>
+    <ForDialect dialect="mysql"><p>Each field is a column. An integer primary key is <span class="mono kw">AUTO_INCREMENT</span>. Indexes omit <span class="mono kw">IF NOT EXISTS</span>.</p></ForDialect>
+    <ForDialect dialect="mariadb"><p>Each field is a column. <span class="mono">true</span> adds <span class="mono kw">IF NOT EXISTS</span>. An integer primary key is <span class="mono kw">AUTO_INCREMENT</span>.</p></ForDialect>
+    <ForDialect dialect="oracle"><p>Each field is a column. <span class="mono">true</span> adds <span class="mono kw">IF NOT EXISTS</span>. Text is <span class="mono kw">VARCHAR2(4000)</span>. An integer primary key is <span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span>.</p></ForDialect>
+    <ForDialect dialect="clickhouse"><p>Each field is a column. A table ends with <span class="mono kw">ENGINE = MergeTree()</span> and <span class="mono kw">ORDER BY</span> the key. An index ends with <span class="mono kw">TYPE minmax GRANULARITY 1</span>. <span class="mono kw">UNIQUE</span>, <span class="mono kw">REFERENCES</span>, and autoincrement are omitted.</p></ForDialect>
+    <ForDialect dialect="db2"><p>Each field is a column. Integers are <span class="mono kw">BIGINT</span> and text is <span class="mono kw">VARCHAR(1000)</span>. Indexes omit <span class="mono kw">IF NOT EXISTS</span>. An integer primary key is <span class="mono kw">GENERATED BY DEFAULT AS IDENTITY</span>.</p></ForDialect>
+    <ForDialect dialect="bigquery"><p>Each field is a column. Integers are <span class="mono kw">INT64</span>, text is <span class="mono kw">STRING</span>, and booleans are <span class="mono kw">BOOL</span>. A key is <span class="mono kw">PRIMARY KEY (…) NOT ENFORCED</span>. <span class="mono kw">UNIQUE</span> and autoincrement are omitted.</p></ForDialect>
+    <ForDialect dialect="cosmos"><p>Each field is a column in the declaration. <span class="mono">createTable</span> and <span class="mono">createIndex</span> return <span class="mono">error.SchemaUnsupported</span>.</p></ForDialect>
+    <ForDialect dialect="adx"><p>Each field is a column, written <span class="mono">name:type</span>. <span class="mono">createTable</span> writes <span class="mono">.create table</span> with no <span class="mono kw">IF NOT EXISTS</span>. <span class="mono">createIndex</span> returns <span class="mono">error.SchemaUnsupported</span>.</p></ForDialect>
     <h3 id="tables">Tables</h3>
     <DialectCode label="Users" copy={importsCopy} />
     <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={createUsersCopy} code={createUsers} night /></ForDialect>
     <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={createUsersPgCopy} code={createUsersPg} night /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="SQL · MySQL" copy={createUsersMyCopy} code={createUsersMy} night /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="SQL · MariaDB" copy={createUsersMyCopy} code={createUsersMy} night /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="SQL · Oracle" copy={createUsersOracleCopy} code={createUsersOracle} night /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="SQL · ClickHouse" copy={createUsersClickCopy} code={createUsersClick} night /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="SQL · Db2" copy={createUsersDb2Copy} code={createUsersDb2} night /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="SQL · BigQuery" copy={createUsersBqCopy} code={createUsersBq} night /></ForDialect>
+    <ForDialect dialect="cosmos"><p>Containers are not created with SQL. <span class="mono">createTable</span> returns <span class="mono">error.SchemaUnsupported</span>.</p></ForDialect>
+    <ForDialect dialect="adx"><CodeBlock label="KQL · Azure Data Explorer" copy={createUsersAdxCopy} code={createUsersAdx} night /></ForDialect>
     <h3 id="references">References</h3>
     <CodeBlock label="Posts" copy={postsTableCopy} code={postsTable} />
     <h3 id="indexes">Indexes</h3>
@@ -135,11 +208,49 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     <h3 id="rendered-sql">Rendered SQL</h3>
     <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={selectEmailSqlCopy} code={selectEmailSql} night /></ForDialect>
     <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={selectEmailSqlPgCopy} code={selectEmailSqlPg} night /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="SQL · MySQL" copy={selectEmailSqlMyCopy} code={selectEmailSqlMy} night /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="SQL · MariaDB" copy={selectEmailSqlMyCopy} code={selectEmailSqlMy} night /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="SQL · Oracle" copy={selectEmailSqlOracleCopy} code={selectEmailSqlOracle} night /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="SQL · ClickHouse" copy={selectEmailSqlClickCopy} code={selectEmailSqlClick} night /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="SQL · Db2" copy={selectEmailSqlCopy} code={selectEmailSql} night /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="SQL · BigQuery" copy={selectEmailSqlBqCopy} code={selectEmailSqlBq} night /></ForDialect>
+    <ForDialect dialect="cosmos"><CodeBlock label="SQL · Azure Cosmos DB" copy={selectEmailSqlCosmosCopy} code={selectEmailSqlCosmos} night /></ForDialect>
+    <ForDialect dialect="adx"><CodeBlock label="KQL · Azure Data Explorer" copy={selectEmailSqlAdxCopy} code={selectEmailSqlAdx} night /></ForDialect>
+
+    <h3 id="functions">Functions</h3>
+    <p>
+      <span class="mono">columnOf</span>, <span class="mono">bound</span>, and <span class="mono">call</span> build an expression.
+      <span class="mono">cmp</span> compares two of them. <span class="mono">pickExpr</span>, <span class="mono">groupByExpr</span>, and <span class="mono">orderByExpr</span> place one in the statement.
+      The name is the function your dialect already has. A caller value inside a call stays a placeholder.
+      <span class="mono">toSql</span> is the prepared statement: the text and the values, in placeholder order.
+      A name that is not an identifier returns <span class="mono">error.InvalidFunction</span>.
+    </p>
+    <ForDialect dialect="adx"><p><span class="mono">groupBy</span> returns <span class="mono">error.StatementUnsupported</span>. The statement below is the same calls without grouping, and the names are KQL names.</p></ForDialect>
+    <DialectCode label="Nested call" copy={functionQueryCopy} />
+    <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={functionSqlCopy} code={functionSql} night /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="SQL · Db2" copy={functionSqlCopy} code={functionSql} night /></ForDialect>
+    <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={functionSqlPgCopy} code={functionSqlPg} night /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="SQL · MySQL" copy={functionSqlMyCopy} code={functionSqlMy} night /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="SQL · MariaDB" copy={functionSqlMyCopy} code={functionSqlMy} night /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="SQL · Oracle" copy={functionSqlOracleCopy} code={functionSqlOracle} night /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="SQL · ClickHouse" copy={functionSqlClickCopy} code={functionSqlClick} night /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="SQL · BigQuery" copy={functionSqlBqCopy} code={functionSqlBq} night /></ForDialect>
+    <ForDialect dialect="cosmos"><CodeBlock label="SQL · Azure Cosmos DB" copy={functionSqlCosmosCopy} code={functionSqlCosmos} night /></ForDialect>
+    <ForDialect dialect="adx"><CodeBlock label="KQL · Azure Data Explorer" copy={functionSqlAdxCopy} code={functionSqlAdx} night /></ForDialect>
 
     <h2 id="join">Join</h2>
     <p><span class="mono">join</span> and <span class="mono">leftJoin</span> take column pairs. Select only.</p>
     <DialectCode label="Join" copy={joinQueryCopy} />
-    <CodeBlock label="SQL" copy={joinSqlCopy} code={joinSql} night />
+    <ForDialect dialect="sqlite"><CodeBlock label="SQL · SQLite" copy={joinSqlCopy} code={joinSql} night /></ForDialect>
+    <ForDialect dialect="postgres"><CodeBlock label="SQL · PostgreSQL" copy={joinSqlCopy} code={joinSql} night /></ForDialect>
+    <ForDialect dialect="oracle"><CodeBlock label="SQL · Oracle" copy={joinSqlCopy} code={joinSql} night /></ForDialect>
+    <ForDialect dialect="db2"><CodeBlock label="SQL · Db2" copy={joinSqlCopy} code={joinSql} night /></ForDialect>
+    <ForDialect dialect="mysql"><CodeBlock label="SQL · MySQL" copy={joinSqlMyCopy} code={joinSqlMy} night /></ForDialect>
+    <ForDialect dialect="mariadb"><CodeBlock label="SQL · MariaDB" copy={joinSqlMyCopy} code={joinSqlMy} night /></ForDialect>
+    <ForDialect dialect="clickhouse"><CodeBlock label="SQL · ClickHouse" copy={joinSqlMyCopy} code={joinSqlMy} night /></ForDialect>
+    <ForDialect dialect="bigquery"><CodeBlock label="SQL · BigQuery" copy={joinSqlMyCopy} code={joinSqlMy} night /></ForDialect>
+    <ForDialect dialect="cosmos"><CodeBlock label="SQL · Azure Cosmos DB" copy={joinSqlCosmosCopy} code={joinSqlCosmos} night /></ForDialect>
+    <ForDialect dialect="adx"><p><span class="mono">join</span> returns <span class="mono">error.StatementUnsupported</span>. This statement does not write an Azure Data Explorer join.</p></ForDialect>
 
     <h2 id="migrate">Migrate</h2>
     <p>Diff each pair of snapshots into one migration. <span class="mono">applyMigrations</span> runs the tags in order through your executor, once each, and skips any it has already run.</p>
@@ -158,26 +269,39 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
           <tr>
             <td>Caller values</td>
             <td>
-              <ForDialect dialect="sqlite">Bound parameters, written <span class="mono">?</span>.</ForDialect>
+              <ForDialect dialect={["sqlite", "mysql", "mariadb", "db2"]}>Bound parameters, written <span class="mono">?</span>.</ForDialect>
               <ForDialect dialect="postgres">Bound parameters, written <span class="mono">$1</span>, <span class="mono">$2</span>, …</ForDialect>
+              <ForDialect dialect="oracle">Bound parameters, written <span class="mono">:1</span>, <span class="mono">:2</span>, …</ForDialect>
+              <ForDialect dialect="clickhouse">Bound parameters, written <span class="mono">{"{p1: Int64}"}</span>, <span class="mono">{"{p2: String}"}</span>, …. A null is <span class="mono">{"{pN: Nullable(String)}"}</span>.</ForDialect>
+              <ForDialect dialect="bigquery">Bound parameters, written <span class="mono">@p1</span>, <span class="mono">@p2</span>, …</ForDialect>
+              <ForDialect dialect="cosmos">Bound parameters, written <span class="mono">@p1</span>, <span class="mono">@p2</span>, …. The name in the parameters array includes the <span class="mono">@</span>.</ForDialect>
+              <ForDialect dialect="adx">A leading <span class="mono">declare query_parameters(p1:string);</span>. The query names <span class="mono">p1</span>. No declaration when the query has no parameters.</ForDialect>
             </td>
           </tr>
           <tr>
             <td>Boolean columns</td>
             <td>
               <ForDialect dialect="sqlite">Stored as <span class="mono kw">INTEGER</span>.</ForDialect>
-              <ForDialect dialect="postgres">Stored as <span class="mono kw">BOOLEAN</span>.</ForDialect>
+              <ForDialect dialect={["postgres", "mysql", "mariadb", "oracle", "db2"]}>Stored as <span class="mono kw">BOOLEAN</span>.</ForDialect>
+              <ForDialect dialect="clickhouse">Stored as <span class="mono kw">Bool</span>. Defaults <span class="mono">1</span> and <span class="mono">0</span> render as <span class="mono kw">true</span> and <span class="mono kw">false</span>.</ForDialect>
+              <ForDialect dialect="bigquery">Stored as <span class="mono kw">BOOL</span>. Defaults <span class="mono">1</span> and <span class="mono">0</span> render as <span class="mono kw">TRUE</span> and <span class="mono kw">FALSE</span>.</ForDialect>
+              <ForDialect dialect="cosmos">A JSON <span class="mono kw">bool</span>. Defaults <span class="mono">1</span> and <span class="mono">0</span> render as <span class="mono kw">true</span> and <span class="mono kw">false</span>. <span class="mono">createTable</span> does not emit a column.</ForDialect>
+              <ForDialect dialect="adx">A <span class="mono kw">bool</span> column, written <span class="mono">active:bool</span>. Defaults <span class="mono">1</span> and <span class="mono">0</span> render as <span class="mono kw">true</span> and <span class="mono kw">false</span>.</ForDialect>
             </td>
           </tr>
           <tr>
             <td><span class="mono kw">IN</span> / <span class="mono kw">NOT IN</span></td>
             <td>
-              One <ForDialect dialect="sqlite"><span class="mono">?</span></ForDialect><ForDialect dialect="postgres">numbered placeholder</ForDialect> per value. An empty list returns <span class="mono">error.EmptyInList</span>.
+              One <ForDialect dialect={["sqlite", "mysql", "mariadb", "db2"]}><span class="mono">?</span></ForDialect><ForDialect dialect="postgres"><span class="mono">$n</span></ForDialect><ForDialect dialect="oracle"><span class="mono">:n</span></ForDialect><ForDialect dialect="clickhouse"><span class="mono">{"{pN: Type}"}</span></ForDialect><ForDialect dialect={["bigquery", "cosmos"]}><span class="mono">@pN</span></ForDialect><ForDialect dialect="adx"><span class="mono">pN</span></ForDialect> per value. An empty list returns <span class="mono">error.EmptyInList</span>. <ForDialect dialect="adx">Azure Data Explorer writes <span class="mono">in</span> and <span class="mono">!in</span>.</ForDialect>
             </td>
           </tr>
           <tr>
             <td>Joins</td>
-            <td><span class="mono kw">INNER JOIN</span> and <span class="mono kw">LEFT JOIN</span> on column equality. Select only.</td>
+            <td>
+              <ForDialect dialect={["sqlite", "postgres", "mysql", "mariadb", "oracle", "clickhouse", "db2", "bigquery"]}><span class="mono kw">INNER JOIN</span> and <span class="mono kw">LEFT JOIN</span> on column equality. Select only.</ForDialect>
+              <ForDialect dialect="cosmos"><span class="mono kw">INNER JOIN</span> and <span class="mono kw">LEFT JOIN</span>, with each container repeated as <span class="mono">name AS name</span>.</ForDialect>
+              <ForDialect dialect="adx"><span class="mono">error.StatementUnsupported</span>.</ForDialect>
+            </td>
           </tr>
           <tr>
             <td>Composite key</td>
@@ -186,6 +310,18 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
           <tr>
             <td>Column, key, or reference change</td>
             <td>A <span class="mono">-- WARNING</span> comment. The library leaves the table in place.</td>
+          </tr>
+          <tr>
+            <td><span class="mono kw">RETURNING</span></td>
+            <td>
+              <ForDialect dialect={["sqlite", "postgres", "mariadb"]}>An insert can list the columns it returns.</ForDialect>
+              <ForDialect dialect="mysql">MySQL returns <span class="mono">error.ReturningUnsupported</span>.</ForDialect>
+              <ForDialect dialect="oracle">Oracle returns <span class="mono">error.ReturningUnsupported</span>. The clause needs <span class="mono kw">INTO</span>.</ForDialect>
+              <ForDialect dialect="clickhouse">ClickHouse returns <span class="mono">error.ReturningUnsupported</span>. The clause needs a subquery.</ForDialect>
+              <ForDialect dialect="db2">Db2 returns <span class="mono">error.ReturningUnsupported</span>. Inserted rows are read from <span class="mono kw">FINAL TABLE</span>.</ForDialect>
+              <ForDialect dialect="bigquery">BigQuery returns <span class="mono">error.ReturningUnsupported</span>.</ForDialect>
+              <ForDialect dialect={["cosmos", "adx"]}>Insert, update, and delete return <span class="mono">error.StatementUnsupported</span>.</ForDialect>
+            </td>
           </tr>
           <tr>
             <td>Apply</td>
@@ -207,17 +343,28 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     if (!link) return;
     link.setAttribute("aria-current", "true");
     const group = link.closest(".rail-group");
-    const top = group?.querySelector(".rail-top")?.textContent ?? "";
+    const topLink = group?.querySelector(".rail-top");
+    const top = topLink?.getAttribute("data-label") ?? topLink?.textContent?.trim() ?? "";
+    const name = link.getAttribute("data-label") ?? link.textContent?.trim() ?? "";
     const label = document.querySelector("[data-rail-current]");
-    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${link.textContent}`;
+    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${name}`;
     const crumb = document.querySelector("[data-crumb-current]");
-    if (crumb) crumb.textContent = link.textContent;
+    if (crumb) crumb.textContent = name;
     document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
   };
+  const activationLine = () => {
+    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const margin = targets[0] ? parseFloat(getComputedStyle(targets[0]).scrollMarginTop) || 0 : 0;
+    return pad + margin + 1;
+  };
   const update = () => {
-    let current = targets[0];
-    for (const el of targets) {
-      if (el.getBoundingClientRect().top <= 120) current = el;
+    const line = activationLine();
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    let current = atBottom ? targets[targets.length - 1] : targets[0];
+    if (!atBottom) {
+      for (const el of targets) {
+        if (el.getBoundingClientRect().top <= line) current = el;
+      }
     }
     if (current) setActive(current.id);
   };
@@ -228,12 +375,19 @@ const sections: { id: string; label: string; children?: [string, string][] }[] =
     toggle?.setAttribute("aria-expanded", String(open));
   };
   toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
-  links.forEach((a) => a.addEventListener("click", () => setRail(false)));
+  links.forEach((a) =>
+    a.addEventListener("click", () => {
+      setRail(false);
+      const id = a.getAttribute("href")?.slice(1);
+      if (id) setActive(id);
+    }),
+  );
   const header = document.querySelector<HTMLElement>(".top");
   const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
   measure();
   window.addEventListener("resize", measure);
   window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("scrollend", update);
   window.addEventListener("hashchange", update);
   update();
 </script>

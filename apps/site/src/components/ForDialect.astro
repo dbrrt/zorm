@@ -1,8 +1,11 @@
 ---
+export type DialectName = "sqlite" | "postgres" | "mysql" | "mariadb" | "oracle" | "clickhouse" | "db2" | "bigquery" | "cosmos" | "adx";
+
 interface Props {
-  dialect: "sqlite" | "postgres";
+  dialect: DialectName | DialectName[];
 }
 const { dialect } = Astro.props;
+const names = Array.isArray(dialect) ? dialect : [dialect];
 ---
 
-<div class={`for-dialect for-dialect-${dialect}`}><slot /></div>
+<div class:list={["for-dialect", ...names.map((name) => `for-dialect-${name}`)]}><slot /></div>
