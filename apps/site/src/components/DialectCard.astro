@@ -17,7 +17,7 @@ const entries: { name: string; value: string; marks: string[] }[] = [
 const mark = (id: string) => databases.find((db) => db.id === id)!;
 ---
 
-<div class="dialect-bar" role="radiogroup" aria-label="SQL dialect">
+<div class="dialect-bar" id="dialect-tabs" role="radiogroup" aria-label="SQL dialect">
   {
     entries.map((entry) => (
       <label class="dialect-bar-opt">
@@ -43,3 +43,58 @@ const mark = (id: string) => databases.find((db) => db.id === id)!;
     ))
   }
 </div>
+<nav class="dialect-sticky" aria-label="Selected dialect">
+  {
+    entries.map((entry) => (
+      <a class="dialect-sticky-chip" data-dialect={entry.value} href="#dialect-tabs">
+        <span class="dialect-marks">
+          {entry.marks.map((id) => {
+            const db = mark(id);
+            return (
+              <svg
+                class="dialect-mark"
+                data-db={db.id}
+                viewBox={"viewBox" in db ? db.viewBox : "0 0 24 24"}
+                aria-hidden="true"
+                style={`--db: ${db.fill}`}
+              >
+                <path fill="currentColor" d={db.path} />
+              </svg>
+            );
+          })}
+        </span>
+        <span>{entry.name}</span>
+      </a>
+    ))
+  }
+</nav>
+<script>
+  const bar = document.querySelector(".dialect-bar");
+  const header = document.querySelector(".top");
+  const rail = document.querySelector(".rail");
+  const prose = document.querySelector(".prose");
+  const toggle = rail?.querySelector(".rail-toggle");
+  const root = document.documentElement;
+  const place = () => {
+    if (!bar) return;
+    const headerH = header instanceof HTMLElement ? header.offsetHeight : 0;
+    const railBar = rail instanceof HTMLElement
+      && toggle instanceof HTMLElement
+      && getComputedStyle(toggle).display !== "none";
+    const limit = headerH + (railBar ? rail.offsetHeight : 0);
+    const past = bar.getBoundingClientRect().bottom < limit + 1;
+    root.classList.toggle("dialect-stuck", past);
+    root.style.setProperty("--dialect-sticky-top", `${limit}px`);
+    if (prose instanceof HTMLElement && !railBar) {
+      const box = prose.getBoundingClientRect();
+      root.style.setProperty("--dialect-sticky-left", `${Math.max(0, box.left)}px`);
+      root.style.setProperty("--dialect-sticky-right", `${Math.max(0, window.innerWidth - box.right)}px`);
+    } else {
+      root.style.setProperty("--dialect-sticky-left", "0px");
+      root.style.setProperty("--dialect-sticky-right", "0px");
+    }
+  };
+  place();
+  window.addEventListener("scroll", place, { passive: true });
+  window.addEventListener("resize", place);
+</script>

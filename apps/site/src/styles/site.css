@@ -1079,6 +1079,19 @@ tr.ours .track i { background: var(--grad); }
   color: var(--ink-soft);
   font-size: 0.92rem;
 }
+.fact-logos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.55rem;
+  margin: 0.15rem 0 0.45rem;
+}
+.fact-logo {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+  color: var(--db);
+}
 
 .block {
   border: 1px solid var(--line);
@@ -1380,6 +1393,44 @@ td .for-dialect, th .for-dialect, p .for-dialect, li .for-dialect { display: inl
 .dialect-bar-opt:has(input:checked) { background: var(--panel); color: var(--ink); }
 .dialect-marks { display: inline-flex; align-items: center; gap: 0.35rem; }
 .dialect-mark { width: 1.15rem; height: 1.15rem; flex: none; color: var(--db); }
+.dialect-bar { scroll-margin-top: calc(var(--header-h, 3.4rem) + 0.75rem); }
+.dialect-sticky {
+  display: none;
+  position: fixed;
+  top: var(--dialect-sticky-top, var(--header-h, 3.4rem));
+  left: var(--dialect-sticky-left, 0px);
+  right: var(--dialect-sticky-right, 0px);
+  z-index: 5;
+  align-items: center;
+  min-height: 2.6rem;
+  padding: 0.3rem 0.75rem;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+html.dialect-stuck .dialect-sticky { display: flex; }
+html.dialect-stuck { scroll-padding-top: calc(var(--dialect-sticky-top, var(--header-h, 3.4rem)) + 2.8rem); }
+.dialect-sticky-chip {
+  display: none;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.7rem;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+html[data-dialect="sqlite"] .dialect-sticky-chip[data-dialect="sqlite"],
+html[data-dialect="postgres"] .dialect-sticky-chip[data-dialect="postgres"],
+html[data-dialect="mysql"] .dialect-sticky-chip[data-dialect="mysql"],
+html[data-dialect="mariadb"] .dialect-sticky-chip[data-dialect="mariadb"],
+html[data-dialect="oracle"] .dialect-sticky-chip[data-dialect="oracle"],
+html[data-dialect="clickhouse"] .dialect-sticky-chip[data-dialect="clickhouse"],
+html[data-dialect="db2"] .dialect-sticky-chip[data-dialect="db2"],
+html[data-dialect="bigquery"] .dialect-sticky-chip[data-dialect="bigquery"],
+html[data-dialect="cosmos"] .dialect-sticky-chip[data-dialect="cosmos"],
+html[data-dialect="adx"] .dialect-sticky-chip[data-dialect="adx"] { display: inline-flex; }
 .dialect-matrix th:not(:first-child),
 .dialect-matrix td:not(:first-child) { display: none; }
 html[data-dialect="sqlite"] .dialect-matrix th:nth-child(2),
@@ -1459,7 +1510,10 @@ html[data-dialect="adx"] .dialect-matrix td:nth-child(11) { display: table-cell;
 .hero-grid { gap: 2.5rem; justify-items: center; }
 .proof-wrap { width: 100%; max-width: min(880px, 75vw); min-width: 0; }
 .hero .proof { width: 100%; max-width: none; text-align: left; }
-.hero .terminal { max-width: min(880px, 75vw); margin-inline: auto; text-align: left; margin-top: 1rem; }
+.install-section { padding: 0.25rem 0 1.5rem; }
+.install-block { width: 100%; max-width: min(880px, 75vw); margin-inline: auto; text-align: left; }
+.install-title { margin: 0 0 0.45rem; font-size: 1.15rem; font-weight: 650; letter-spacing: -0.02em; }
+.install-block .terminal { max-width: none; margin-inline: 0; text-align: left; margin-top: 0; scroll-margin-top: 4.6rem; }
 .db-pick:has(input:checked) span { text-decoration: none; color: var(--teal); }
 .databases li { color: var(--ink-soft); }
 .more { text-align: center; margin-top: 2rem; }
@@ -1523,7 +1577,7 @@ html[data-dialect="adx"] .dialect-matrix td:nth-child(11) { display: table-cell;
 
   .hero-grid { gap: 0.55rem; }
   .proof-wrap { margin-top: 0.45rem; max-width: none; }
-  .hero .terminal { max-width: none; }
+  .install-block { max-width: none; }
 
   
 
@@ -1542,17 +1596,18 @@ html[data-dialect="adx"] .dialect-matrix td:nth-child(11) { display: table-cell;
     font-size: 0.74rem;
   }
 
-  .hero .terminal {
-    margin-top: 0.45rem;
+  .install-section { padding: 0.2rem 0 1rem; }
+  .install-block .terminal {
+    margin-top: 0;
     padding: 0.4rem 0.55rem;
     gap: 0.25rem 0.6rem;
   }
 
-  .hero .terminal .term-label { order: 1; }
+  .install-block .terminal .term-label { order: 1; }
 
-  .hero .terminal .copy { order: 2; }
+  .install-block .terminal .copy { order: 2; }
 
-  .hero .terminal code { order: 3; }
+  .install-block .terminal code { order: 3; }
 
   .proof,
   .recipe-code,
@@ -1606,7 +1661,7 @@ html[data-dialect="adx"] .dialect-matrix td:nth-child(11) { display: table-cell;
   .hero .actions { margin-top: 1.4rem; gap: 0.6rem; }
   .hero .actions .button { min-height: 2.8rem; }
   .hero-grid { gap: 1.75rem; }
-  .hero .terminal { margin-top: 0.75rem; }
+  .install-block .terminal { margin-top: 0; }
 
   .proof .block-head { padding: 0.55rem 0.7rem 0; }
   .proof .block-head .pane-label { padding: 0; }
@@ -1625,7 +1680,17 @@ html[data-dialect="adx"] .dialect-matrix td:nth-child(11) { display: table-cell;
   .table-scroll { border-radius: 12px; }
   .foot-inner { gap: 0.4rem 1rem; }
 
-  .dialect-bar { padding: 0.3rem; }
+  .dialect-bar {
+    width: 100vw;
+    max-width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    padding: 0.35rem 0.4rem;
+    border-radius: 0;
+    border-inline: 0;
+    box-sizing: border-box;
+  }
+  .dialect-bar-opt { flex: 1 1 calc(50% - 0.25rem); }
   .dialect { flex-wrap: wrap; }
   .dialect-label { width: 100%; padding: 0.15rem 0.7rem 0; }
   .prose .dialect-table td, .prose .dialect-table th { padding-inline: 0.4rem; }
@@ -1859,6 +1924,13 @@ html[data-nav-open] .burger .cross { display: inline; }
   .rail-sub a[aria-current] { color: var(--teal); }
   .prose h2, .prose h3 { scroll-margin-top: calc(var(--header-h, 3.4rem) + 3.6rem); }
   html { scroll-padding-top: calc(var(--header-h, 3.4rem) + 3.6rem); }
+  html.dialect-stuck {
+    scroll-padding-top: calc(var(--dialect-sticky-top, var(--header-h, 3.4rem)) + 2.8rem);
+  }
+  html.dialect-stuck .prose h2,
+  html.dialect-stuck .prose h3 {
+    scroll-margin-top: calc(var(--dialect-sticky-top, var(--header-h, 3.4rem)) + 2.8rem);
+  }
 }
 
 /* Squarer pills on mobile */
@@ -2049,9 +2121,11 @@ html[data-theme="dark"] .facts .fact-icon {
 }
 .db-tab-mark { width: 1rem; height: 1rem; flex: none; color: var(--db); }
 html[data-theme="dark"] .db-tab-mark[data-db="sqlite"],
-html[data-theme="dark"] .dialect-mark[data-db="sqlite"] { color: #8fd0ea; }
+html[data-theme="dark"] .dialect-mark[data-db="sqlite"],
+html[data-theme="dark"] .fact-logo[data-db="sqlite"] { color: #8fd0ea; }
 html[data-theme="dark"] .db-tab-mark[data-db="mariadb"],
-html[data-theme="dark"] .dialect-mark[data-db="mariadb"] { color: #5ec4d4; }
+html[data-theme="dark"] .dialect-mark[data-db="mariadb"],
+html[data-theme="dark"] .fact-logo[data-db="mariadb"] { color: #5ec4d4; }
 .db-tab:hover { color: var(--ink); }
 .db-tab:not([aria-selected="true"]) + .db-tab:not([aria-selected="true"])::before {
   content: "";

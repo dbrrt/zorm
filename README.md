@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-<b>Type-safe SQL for Zig. One schema. Checked statements. SQLite, Cloudflare D1, PostgreSQL, MySQL, MariaDB, Oracle Database, ClickHouse, Db2, BigQuery, Azure Cosmos DB, and Azure Data Explorer.</b>
+<b>Centralized, type-safe schema. Run any DB dialect.</b>
 </p>
 
 <p align="center">
@@ -25,11 +25,9 @@
 <a href="#benchmarks">Benchmarks</a>
 </p>
 
-Declare your tables once. zorm writes the create statements, the queries, and the migrations from that declaration, and it checks each one against the columns you named. A value from your program stays a bound parameter. You keep the connection and run the SQL with the driver you already use, on SQLite, Cloudflare D1, PostgreSQL, MySQL, MariaDB, Oracle Database, ClickHouse, Db2, BigQuery, Azure Cosmos DB, or Azure Data Explorer.
+Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables. You run the statement. The caller names the dialect: SQLite and Cloudflare D1, PostgreSQL, MySQL, MariaDB, Oracle Database, ClickHouse, Db2, BigQuery, Azure Cosmos DB, or Azure Data Explorer.
 
-That is the product: the schema is the source of truth, the statement is checked before it exists, and building it stays on the request path. A filtered select is **183 ns** in the [local comparison](#benchmarks). That figure is construction time, not query latency.
-
-A column, key, or foreign-key change comes back as a `-- WARNING` comment, so a migration review sees it. Identifiers are double-quoted on SQLite, PostgreSQL, Oracle, and Db2, and backtick-quoted on MySQL, MariaDB, ClickHouse, and BigQuery. Azure Cosmos DB and Azure Data Explorer leave a plain name bare. Boolean columns are `INTEGER` on SQLite, `BOOLEAN` on PostgreSQL, MySQL, MariaDB, Oracle, and Db2, `Bool` on ClickHouse, `BOOL` on BigQuery, and `bool` on Cosmos DB and Azure Data Explorer. A ClickHouse table closes with `ENGINE = MergeTree()` and `ORDER BY` its primary key. Db2 integers are `BIGINT`. A BigQuery key is `PRIMARY KEY (…) NOT ENFORCED`. Cosmos DB has no SQL DDL. Azure Data Explorer writes `.create table name (col:type, ...)`. The module compiles for the host and for freestanding wasm32.
+The schema is the source of truth, and building the statement stays on the request path. A filtered select is **183 ns** in the [local comparison](#benchmarks). That figure is construction time, not query latency. A column, key, or foreign-key change comes back as a `-- WARNING` comment. The module compiles for the host and for freestanding wasm32.
 
 `build.zig.zon` is version `0.1.0`. `zig fetch --save` pins the commit it resolves.
 
