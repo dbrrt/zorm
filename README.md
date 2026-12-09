@@ -35,8 +35,19 @@ The schema is the source of truth, and building the statement stays on the reque
 
 - **One schema for the whole lifecycle.** Creates, selects, inserts, updates, deletes, joins, and migrations read the same tables and indexes.
 - **Failures happen in Zig.** A missing column, a join to a table outside the statement, or an empty `IN` list returns an error. No statement is produced.
-- **Your database stays yours.** `toSql` returns statement text and bound values. Placeholders are `?` on SQLite, D1, MySQL, MariaDB, and Db2, `$1`, `$2`, … on PostgreSQL, `:1`, `:2`, … on Oracle, `{p1: Int64}`, `{p2: String}`, … on ClickHouse, `@p1`, `@p2`, … on BigQuery and Azure Cosmos DB, and `declare query_parameters(p1:string);` with a bare `p1` on Azure Data Explorer. A null ClickHouse parameter is `{pN: Nullable(String)}`. Your code owns the connection.
+- **Your database stays yours.** `toSql` returns statement text and bound values. Your code owns the connection.
 - **Reviewed migrations.** Diff two JSON snapshots and apply each tag once through an executor you supply. The same tag is skipped the next time.
+
+| Dialect | Placeholder |
+| --- | --- |
+| SQLite, D1, MySQL, MariaDB, Db2 | `?` |
+| PostgreSQL | `$1`, `$2`, … |
+| Oracle | `:1`, `:2`, … |
+| ClickHouse | `{p1: Int64}`, `{p2: String}`, … |
+| BigQuery, Azure Cosmos DB | `@p1`, `@p2`, … |
+| Azure Data Explorer | `declare query_parameters(p1:string);` and a bare `p1` |
+
+A null ClickHouse parameter is `{pN: Nullable(String)}`.
 
 ## Install
 
@@ -96,20 +107,30 @@ zig build demo
 | Name | What it does |
 | --- | --- |
 | `table`, `Column` | Declare a table. Each field is a column |
-| `Dialect` | `.sqlite` (SQLite and D1), `.postgres`, `.mysql`, `.mariadb`, `.oracle`, `.clickhouse`, `.db2`, `.bigquery`, `.cosmos`, or `.adx`. Every render function takes one |
-| `createTable`, `createIndex` | Render a create statement for a dialect. `if_not_exists` adds `IF NOT EXISTS`. MySQL and Db2 indexes omit that clause. ClickHouse appends `ENGINE = MergeTree()` and `ORDER BY` the key, and a skipping index ends with `TYPE minmax GRANULARITY 1`. BigQuery writes the key as `PRIMARY KEY (…) NOT ENFORCED` and omits `UNIQUE`. Cosmos DB returns `error.SchemaUnsupported`. Azure Data Explorer writes `.create table name (col:type, ...)` and its index returns `error.SchemaUnsupported` |
+| `Dialect` | `.sqlite` (SQLite and D1), `.postgres`, `.mysql`, `.mariadb`, `.oracle`, `.clickhouse`, `.db2`, `.bigquery`, `.cosmos`, `.adx`. Every render takes one |
+| `createTable`, `createIndex` | Render a create statement. `if_not_exists` adds `IF NOT EXISTS` |
 | `primaryKey`, `createTableWithKey` | A primary key of two or more columns, beside the table |
 | `index` | An index beside the table, including a unique index |
-| `select`, `insert`, `update`, `delete` | Build one statement. `toSql(dialect)` returns text and bound values. Placeholders are `?`, `$1`, `$2`, …, `:1`, `:2`, …, `{p1: Type}`, `@p1`, or a KQL `p1`. MySQL, Oracle, ClickHouse, Db2, and BigQuery insert `RETURNING` return `error.ReturningUnsupported`. Cosmos DB and Azure Data Explorer insert, update, and delete return `error.StatementUnsupported` |
+| `select`, `insert`, `update`, `delete` | Build one statement. `toSql(dialect)` returns text and bound values |
 | `inList`, `notIn` | `IN` or `NOT IN` of bound values. An empty list fails the render |
-| `columnOf`, `bound`, `call`, `cmp` | A column, a bound value, or a nested function call, compared or projected. `pickExpr`, `groupByExpr`, and `orderByExpr` place a call in the statement. The name is the dialect's own function (`lower`, `tolower`). A name that is not an identifier returns `error.InvalidFunction`. Grouping on Azure Data Explorer still returns `error.StatementUnsupported` |
-| `Snapshot`, `buildSnapshot`, `buildSnapshotWith` | Capture tables, and indexes, as JSON |
-| `generateMigration` | Diff two snapshots into migration text for a dialect |
-| `applyMigrations`, `Executor` | Run each tag once for a dialect. The caller supplies the executor and the timestamp |
+| `columnOf`, `bound`, `call`, `cmp` | A column, a bound value, or a nested function call |
+| `Snapshot`, `buildSnapshot`, `buildSnapshotWith` | Capture tables and indexes as JSON |
+| `generateMigration` | Diff two snapshots into migration text |
+| `applyMigrations`, `Executor` | Run each tag once. The caller supplies the executor and the timestamp |
 
-`toSql` is the prepared statement: text plus bound values, in the order the placeholders appear. A function argument that is a caller value is one more placeholder, not a literal. A select may `join` or `leftJoin` another declared table on column equality. Chain each join before `deinit`. Names are qualified only when a join is present. One-table statements stay unqualified. Cosmos DB qualifies every property as `table.column` and writes `FROM users AS users`. Azure Data Explorer renders KQL, and a join returns `error.StatementUnsupported`. A repeated table, or a column from a table outside the statement, fails before the program runs.
+`toSql` returns text and bound values, in placeholder order. A caller value passed to a function is one more placeholder. A select may `join` or `leftJoin` another declared table on column equality. Chain each join before `deinit`. Names are qualified only when a join is present. One-table statements stay unqualified. Cosmos DB qualifies every property as `table.column` and writes `FROM users AS users`. Azure Data Explorer renders KQL, and a join returns `error.StatementUnsupported`. A repeated table, or a column from a table outside the statement, fails before the program runs.
+
+`pickExpr`, `groupByExpr`, and `orderByExpr` place a `call` in the statement. The name is the dialect's own function (`lower`, `tolower`). A name that is not an identifier returns `error.InvalidFunction`. Grouping on Azure Data Explorer returns `error.StatementUnsupported`.
 
 `createTable` for a single-column primary key is unchanged. `createTableWithKey` appends `PRIMARY KEY` over those columns, in the caller's order, quoted for the dialect. A one-column list, or a column from another table, fails before the program runs. A composite key on a table that also uses `primaryKey()` or `autoIncrement()` returns `error.CompositeKeyConflict` and no statement.
+
+| Engine | Create |
+| --- | --- |
+| MySQL, Db2 | Indexes omit `IF NOT EXISTS` |
+| ClickHouse | `ENGINE = MergeTree()` and `ORDER BY` the key. A skipping index ends with `TYPE minmax GRANULARITY 1` |
+| BigQuery | `PRIMARY KEY (…) NOT ENFORCED`. Omits `UNIQUE` |
+| Cosmos DB | `error.SchemaUnsupported` |
+| Azure Data Explorer | `.create table name (col:type, ...)`. The index returns `error.SchemaUnsupported` |
 
 Pass a composite key to `zorm.snapshot.buildKeyed` to store its column names. Snapshot format stays `1`. A snapshot with no key field still loads. The diff emits create, drop, add-column, and drop-column text, and it rebuilds a changed index with drop plus create. An added column keeps its reference on the add. Apply records each tag in `__zorm_migrations` and skips a tag it has already recorded.
 
@@ -117,16 +138,20 @@ Schema: [`specs/001-schema-ddl/contracts/schema.md`](specs/001-schema-ddl/contra
 
 ### Rules
 
-| Rule | Behavior |
+Caller values are bound parameters. They are not interpolated into statement text.
+
+| Columns | Rendered as |
 | --- | --- |
-| Caller values | Bound parameters. They are not interpolated into statement text |
-| Boolean columns | `INTEGER` on SQLite. `BOOLEAN` on PostgreSQL, MySQL, MariaDB, Oracle, and Db2. `Bool` on ClickHouse. `BOOL` on BigQuery. `bool` on Azure Cosmos DB and Azure Data Explorer. Defaults `1` and `0` render as `TRUE` and `FALSE` on PostgreSQL, MySQL, MariaDB, Oracle, Db2, and BigQuery, and as `true` and `false` on ClickHouse, Cosmos DB, and Azure Data Explorer |
-| Text columns | `TEXT`, except Oracle, which uses `VARCHAR2(4000)`, ClickHouse, which uses `String`, Db2, which uses `VARCHAR(1000)`, BigQuery, which uses `STRING`, Azure Cosmos DB, which uses `string`, and Azure Data Explorer, which uses `string` |
+| Boolean | `INTEGER` on SQLite. `BOOLEAN` on PostgreSQL, MySQL, MariaDB, Oracle, and Db2. `Bool` on ClickHouse. `BOOL` on BigQuery. `bool` on Azure Cosmos DB and Azure Data Explorer |
+| Boolean `1` / `0` | `TRUE` / `FALSE` on PostgreSQL, MySQL, MariaDB, Oracle, Db2, and BigQuery. `true` / `false` on ClickHouse, Cosmos DB, and Azure Data Explorer |
+| Text | `TEXT`. Oracle uses `VARCHAR2(4000)`. ClickHouse uses `String`. Db2 uses `VARCHAR(1000)`. BigQuery uses `STRING`. Azure Cosmos DB and Azure Data Explorer use `string` |
 | Identifiers | Double quotes on SQLite, PostgreSQL, Oracle, and Db2. Backticks on MySQL, MariaDB, ClickHouse, and BigQuery. Bare names on Azure Cosmos DB and Azure Data Explorer |
+
+| Statement | Behavior |
+| --- | --- |
 | `IN` / `NOT IN` | One placeholder per value. An empty list returns `error.EmptyInList` |
-| `RETURNING` | Emitted for SQLite, PostgreSQL, and MariaDB. MySQL, Oracle, ClickHouse, Db2, and BigQuery return `error.ReturningUnsupported`. Oracle's clause needs `INTO`. ClickHouse's clause needs a subquery. Db2 reads new rows from `FINAL TABLE`. Cosmos DB and Azure Data Explorer have no insert statement: `toSql` returns `error.StatementUnsupported` |
+| `RETURNING` | Emitted for SQLite, PostgreSQL, and MariaDB. MySQL, Oracle, ClickHouse, Db2, and BigQuery return `error.ReturningUnsupported` |
 | `DROP INDEX` | By name on SQLite, PostgreSQL, Oracle, and Db2. `DROP INDEX name ON table` on MySQL, MariaDB, ClickHouse, and BigQuery. Cosmos DB and Azure Data Explorer have no index statement |
-| Row limit | `LIMIT` / `OFFSET` on SQLite, PostgreSQL, MySQL, MariaDB, ClickHouse, and BigQuery. Oracle uses `OFFSET n ROWS FETCH NEXT n ROWS ONLY`. Db2 uses `FETCH FIRST n ROWS ONLY`, or `OFFSET n ROWS FETCH NEXT n ROWS ONLY`. Cosmos DB writes `OFFSET n LIMIT m`, and a limit alone is `OFFSET 0 LIMIT n`. An offset without a limit returns `error.LimitRequired`. Azure Data Explorer writes `| take n`, and an offset is `| serialize rn = row_number() | where rn > n` |
 | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. Cosmos DB repeats each container as `name AS name`. Azure Data Explorer returns `error.StatementUnsupported` |
 | Single-column primary key | A column flag. `createTable` text stays as the schema contract |
 | Composite key | Two or more columns of that table, rendered once after the column list |
@@ -134,6 +159,16 @@ Schema: [`specs/001-schema-ddl/contracts/schema.md`](specs/001-schema-ddl/contra
 | Added column | `ADD COLUMN`, including its reference when it has one |
 | Snapshot format | `1`. A missing key field means an empty composite key |
 | Apply | One execution per tag, then skip |
+
+Oracle's `RETURNING` needs `INTO`. ClickHouse's needs a subquery. Db2 reads new rows from `FINAL TABLE`. Cosmos DB and Azure Data Explorer have no insert statement: `toSql` returns `error.StatementUnsupported`.
+
+| Engine | Row limit |
+| --- | --- |
+| SQLite, PostgreSQL, MySQL, MariaDB, ClickHouse, BigQuery | `LIMIT` / `OFFSET` |
+| Oracle | `OFFSET n ROWS FETCH NEXT n ROWS ONLY` |
+| Db2 | `FETCH FIRST n ROWS ONLY`, or `OFFSET n ROWS FETCH NEXT n ROWS ONLY` |
+| Cosmos DB | `OFFSET n LIMIT m`. A limit alone is `OFFSET 0 LIMIT n`. An offset without a limit returns `error.LimitRequired` |
+| Azure Data Explorer | `\| take n`. An offset is `\| serialize rn = row_number() \| where rn > n` |
 
 ## Build from source
 
