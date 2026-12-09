@@ -4,6 +4,7 @@ import DialectCard from "../components/DialectCard.astro";
 import DialectCode from "../components/DialectCode.astro";
 import ForDialect from "../components/ForDialect.astro";
 import Breadcrumbs from "../components/Breadcrumbs.astro";
+import DocsNav from "../components/DocsNav.astro";
 import Base from "../layouts/Base.astro";
 import {
   buildZig,
@@ -82,46 +83,6 @@ import {
   functionSqlAdxCopy,
 } from "../lib/samples";
 
-const sections: { id: string; label: string; icon: string[]; children?: [string, string][] }[] = [
-  {
-    id: "dialect",
-    label: "Dialect",
-    icon: ["M8 3 4 7l4 4", "M4 7h16", "m16 21 4-4-4-4", "M20 17H4"],
-  },
-  {
-    id: "install",
-    label: "Install",
-    icon: ["M12 3v12", "m7 10 5 5 5-5", "M5 21h14"],
-    children: [
-      ["fetch", "Fetch the package"],
-      ["build-zig", "Add it to build.zig"],
-      ["path-dependency", "Use a local path"],
-    ],
-  },
-  {
-    id: "declare",
-    label: "Declare",
-    icon: ["M4 4h16v16H4z", "M4 9h16M4 14h16M10 4v16"],
-    children: [
-      ["tables", "Tables"],
-      ["references", "References"],
-      ["indexes", "Indexes"],
-    ],
-  },
-  {
-    id: "query",
-    label: "Query",
-    icon: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "m21 21-4.3-4.3"],
-    children: [
-      ["select", "Select and filter"],
-      ["rendered-sql", "Rendered SQL"],
-      ["functions", "Functions"],
-    ],
-  },
-  { id: "join", label: "Join", icon: ["M18 18m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M6 6m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M6 21V9a9 9 0 0 0 9 9"] },
-  { id: "migrate", label: "Migrate", icon: ["M3 12a9 9 0 0 1 15.5-6.3L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-15.5 6.3L3 16", "M3 21v-5h5"] },
-  { id: "rules", label: "Rules", icon: ["M9 6h11M9 12h11M9 18h11", "m3 6 1.5 1.5L7 5", "M3 12l1.5 1.5L7 11", "M3 18l1.5 1.5L7 17"] },
-];
 ---
 
 <Base
@@ -129,32 +90,7 @@ const sections: { id: string; label: string; icon: string[]; children?: [string,
   description="Install zorm, declare a table, copy a parameterized query, and apply migration text."
   mainClass="wrap guide"
 >
-  <nav class="rail" aria-label="On this page">
-    <button class="rail-toggle" type="button" aria-expanded="false" data-rail-toggle>
-      <span class="rail-kicker">On this page</span>
-      <span class="rail-current" data-rail-current>Dialect</span>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-    </button>
-    <div class="rail-list">
-    {
-      sections.map(({ id, label, icon, children }) => (
-        <div class="rail-group" data-section={id}>
-          <a class="rail-top" href={`#${id}`} data-label={label}>
-            <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              {icon.map((d) => <path d={d} />)}
-            </svg>
-            {label}
-          </a>
-          {children && (
-            <div class="rail-sub">
-              {children.map(([cid, clabel]) => <a href={`#${cid}`}>{clabel}</a>)}
-            </div>
-          )}
-        </div>
-      ))
-    }
-    </div>
-  </nav>
+  <DocsNav page="guide" />
 
   <article class="prose">
     <Breadcrumbs page="Guide" initial="Dialect" />
@@ -332,62 +268,3 @@ const sections: { id: string; label: string; icon: string[]; children?: [string,
     </div>
   </article>
 </Base>
-
-<script>
-  const links = [...document.querySelectorAll<HTMLAnchorElement>(".rail a")];
-  const byId = new Map(links.map((a) => [a.getAttribute("href")!.slice(1), a]));
-  const targets = [...byId.keys()].map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
-  const setActive = (id: string) => {
-    links.forEach((a) => a.removeAttribute("aria-current"));
-    const link = byId.get(id);
-    if (!link) return;
-    link.setAttribute("aria-current", "true");
-    const group = link.closest(".rail-group");
-    const topLink = group?.querySelector(".rail-top");
-    const top = topLink?.getAttribute("data-label") ?? topLink?.textContent?.trim() ?? "";
-    const name = link.getAttribute("data-label") ?? link.textContent?.trim() ?? "";
-    const label = document.querySelector("[data-rail-current]");
-    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${name}`;
-    const crumb = document.querySelector("[data-crumb-current]");
-    if (crumb) crumb.textContent = name;
-    document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
-  };
-  const activationLine = () => {
-    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-    const margin = targets[0] ? parseFloat(getComputedStyle(targets[0]).scrollMarginTop) || 0 : 0;
-    return pad + margin + 1;
-  };
-  const update = () => {
-    const line = activationLine();
-    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-    let current = atBottom ? targets[targets.length - 1] : targets[0];
-    if (!atBottom) {
-      for (const el of targets) {
-        if (el.getBoundingClientRect().top <= line) current = el;
-      }
-    }
-    if (current) setActive(current.id);
-  };
-  const rail = document.querySelector<HTMLElement>(".rail");
-  const toggle = document.querySelector<HTMLButtonElement>("[data-rail-toggle]");
-  const setRail = (open: boolean) => {
-    rail?.toggleAttribute("data-open", open);
-    toggle?.setAttribute("aria-expanded", String(open));
-  };
-  toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
-  links.forEach((a) =>
-    a.addEventListener("click", () => {
-      setRail(false);
-      const id = a.getAttribute("href")?.slice(1);
-      if (id) setActive(id);
-    }),
-  );
-  const header = document.querySelector<HTMLElement>(".top");
-  const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
-  measure();
-  window.addEventListener("resize", measure);
-  window.addEventListener("scroll", update, { passive: true });
-  window.addEventListener("scrollend", update);
-  window.addEventListener("hashchange", update);
-  update();
-</script>

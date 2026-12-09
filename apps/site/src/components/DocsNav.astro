@@ -1,0 +1,194 @@
+---
+import { url } from "../lib/url";
+
+interface Child {
+  id: string;
+  label: string;
+}
+
+interface Item {
+  id: string;
+  label: string;
+  page: "guide" | "reference";
+  icon?: string[];
+  children?: Child[];
+}
+
+interface Props {
+  page: "guide" | "reference";
+}
+
+const { page } = Astro.props;
+
+const guide: Item[] = [
+  {
+    id: "dialect",
+    label: "Dialect",
+    page: "guide",
+    icon: ["M8 3 4 7l4 4", "M4 7h16", "m16 21 4-4-4-4", "M20 17H4"],
+  },
+  {
+    id: "install",
+    label: "Install",
+    page: "guide",
+    icon: ["M12 3v12", "m7 10 5 5 5-5", "M5 21h14"],
+    children: [
+      { id: "fetch", label: "Fetch the package" },
+      { id: "build-zig", label: "Add it to build.zig" },
+      { id: "path-dependency", label: "Use a local path" },
+    ],
+  },
+  {
+    id: "declare",
+    label: "Declare",
+    page: "guide",
+    icon: ["M4 4h16v16H4z", "M4 9h16M4 14h16M10 4v16"],
+    children: [
+      { id: "tables", label: "Tables" },
+      { id: "references", label: "References" },
+      { id: "indexes", label: "Indexes" },
+    ],
+  },
+  {
+    id: "query",
+    label: "Query",
+    page: "guide",
+    icon: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "m21 21-4.3-4.3"],
+    children: [
+      { id: "select", label: "Select and filter" },
+      { id: "rendered-sql", label: "Rendered SQL" },
+      { id: "functions", label: "Functions" },
+    ],
+  },
+  {
+    id: "join",
+    label: "Join",
+    page: "guide",
+    icon: ["M18 18m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M6 6m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M6 21V9a9 9 0 0 0 9 9"],
+  },
+  {
+    id: "migrate",
+    label: "Migrate",
+    page: "guide",
+    icon: ["M3 12a9 9 0 0 1 15.5-6.3L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-15.5 6.3L3 16", "M3 21v-5h5"],
+  },
+  {
+    id: "rules",
+    label: "Rules",
+    page: "guide",
+    icon: ["M9 6h11M9 12h11M9 18h11", "m3 6 1.5 1.5L7 5", "M3 12l1.5 1.5L7 11", "M3 18l1.5 1.5L7 17"],
+  },
+];
+
+const reference: Item[] = [
+  { id: "to-sql", label: "toSql", page: "reference" },
+  { id: "parameters", label: "Parameters", page: "reference" },
+  { id: "dialects", label: "Dialects and targets", page: "reference" },
+  { id: "warnings", label: "Migration warnings", page: "reference" },
+];
+
+const hrefFor = (itemPage: "guide" | "reference", id: string) =>
+  page === itemPage ? `#${id}` : url(`${itemPage}/#${id}`);
+
+const initial = page === "guide" ? "Dialect" : "toSql";
+---
+
+<nav class="rail" aria-label="Docs">
+  <button class="rail-toggle" type="button" aria-expanded="false" data-rail-toggle>
+    <span class="rail-kicker">Docs</span>
+    <span class="rail-current" data-rail-current>{initial}</span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+  </button>
+  <div class="rail-list">
+    <p class="rail-label" data-current={page === "guide" ? "true" : undefined}>Guide</p>
+    {
+      guide.map(({ id, label, icon, children }) => (
+        <div class="rail-group" data-section={id}>
+          <a class="rail-top" href={hrefFor("guide", id)} data-label={label}>
+            {icon && (
+              <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                {icon.map((d) => <path d={d} />)}
+              </svg>
+            )}
+            {label}
+          </a>
+          {children && (
+            <div class="rail-sub">
+              {children.map((child) => (
+                <a href={hrefFor("guide", child.id)} data-label={child.label}>{child.label}</a>
+              ))}
+            </div>
+          )}
+        </div>
+      ))
+    }
+    <p class="rail-label" data-current={page === "reference" ? "true" : undefined}>Reference</p>
+    {
+      reference.map(({ id, label }) => (
+        <div class="rail-group" data-section={id}>
+          <a class="rail-top" href={hrefFor("reference", id)} data-label={label}>{label}</a>
+        </div>
+      ))
+    }
+  </div>
+</nav>
+
+<script>
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".rail a")];
+  const pageLinks = links.filter((a) => (a.getAttribute("href") ?? "").startsWith("#"));
+  const byId = new Map(pageLinks.map((a) => [a.getAttribute("href")!.slice(1), a]));
+  const targets = [...byId.keys()].map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
+  const setActive = (id: string) => {
+    links.forEach((a) => a.removeAttribute("aria-current"));
+    const link = byId.get(id);
+    if (!link) return;
+    link.setAttribute("aria-current", "true");
+    const group = link.closest(".rail-group");
+    const topLink = group?.querySelector(".rail-top");
+    const top = topLink?.getAttribute("data-label") ?? "";
+    const name = link.getAttribute("data-label") ?? "";
+    const label = document.querySelector("[data-rail-current]");
+    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${name}`;
+    const crumb = document.querySelector("[data-crumb-current]");
+    if (crumb) crumb.textContent = name;
+    document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
+  };
+  const activationLine = () => {
+    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const margin = targets[0] ? parseFloat(getComputedStyle(targets[0]).scrollMarginTop) || 0 : 0;
+    return pad + margin + 1;
+  };
+  const update = () => {
+    const line = activationLine();
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    let current = atBottom ? targets[targets.length - 1] : targets[0];
+    if (!atBottom) {
+      for (const el of targets) {
+        if (el.getBoundingClientRect().top <= line) current = el;
+      }
+    }
+    if (current) setActive(current.id);
+  };
+  const rail = document.querySelector<HTMLElement>(".rail");
+  const toggle = document.querySelector<HTMLButtonElement>("[data-rail-toggle]");
+  const setRail = (open: boolean) => {
+    rail?.toggleAttribute("data-open", open);
+    toggle?.setAttribute("aria-expanded", String(open));
+  };
+  toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
+  links.forEach((a) =>
+    a.addEventListener("click", () => {
+      setRail(false);
+      const href = a.getAttribute("href") ?? "";
+      if (href.startsWith("#")) setActive(href.slice(1));
+    }),
+  );
+  const header = document.querySelector<HTMLElement>(".top");
+  const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
+  measure();
+  window.addEventListener("resize", measure);
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("scrollend", update);
+  window.addEventListener("hashchange", update);
+  update();
+</script>

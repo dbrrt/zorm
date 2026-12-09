@@ -4,16 +4,10 @@ import DialectCode from "../components/DialectCode.astro";
 import DialectCard from "../components/DialectCard.astro";
 import ForDialect from "../components/ForDialect.astro";
 import Breadcrumbs from "../components/Breadcrumbs.astro";
+import DocsNav from "../components/DocsNav.astro";
 import Base from "../layouts/Base.astro";
 import { highlight } from "../lib/highlight";
 import { url } from "../lib/url";
-
-const sections: { id: string; label: string }[] = [
-  { id: "to-sql", label: "toSql" },
-  { id: "parameters", label: "Parameters" },
-  { id: "dialects", label: "Dialects and targets" },
-  { id: "warnings", label: "Migration warnings" },
-];
 
 const renderedCopy = `var rendered = try query
     .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
@@ -85,25 +79,7 @@ const warningPg = highlight(warningPgCopy, "sql");
   description="What toSql returns, how parameters are bound, how each dialect differs, and what a migration warning means."
   mainClass="wrap guide"
 >
-  <nav class="rail" aria-label="On this page">
-    <button class="rail-toggle" type="button" aria-expanded="false" data-rail-toggle>
-      <span class="rail-kicker">On this page</span>
-      <span class="rail-current" data-rail-current>toSql</span>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-    </button>
-    <div class="rail-list">
-      {
-        sections.map(({ id, label }) => (
-          <div class="rail-group" data-section={id}>
-            <a class="rail-top" href={`#${id}`}>{label}</a>
-          </div>
-        ))
-      }
-      <div class="rail-group">
-        <a class="rail-top" href={url("guide/")}>← Guide</a>
-      </div>
-    </div>
-  </nav>
+  <DocsNav page="reference" />
 
   <article class="prose">
     <Breadcrumbs page="Reference" initial="toSql" />
@@ -219,60 +195,3 @@ const warningPg = highlight(warningPgCopy, "sql");
     </p>
   </article>
 </Base>
-
-<script>
-  const links = [...document.querySelectorAll<HTMLAnchorElement>(".rail a")];
-  const byId = new Map(links.map((a) => [a.getAttribute("href")!.slice(1), a]));
-  const targets = [...byId.keys()].map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
-  const setActive = (id: string) => {
-    links.forEach((a) => a.removeAttribute("aria-current"));
-    const link = byId.get(id);
-    if (!link) return;
-    link.setAttribute("aria-current", "true");
-    const group = link.closest(".rail-group");
-    const top = group?.querySelector(".rail-top")?.textContent ?? "";
-    const label = document.querySelector("[data-rail-current]");
-    if (label) label.textContent = link.classList.contains("rail-top") ? top : `${top} · ${link.textContent}`;
-    const crumb = document.querySelector("[data-crumb-current]");
-    if (crumb) crumb.textContent = link.textContent;
-    document.querySelectorAll(".rail-group").forEach((g) => g.classList.toggle("open", g === group));
-  };
-  const activationLine = () => {
-    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-    const margin = targets[0] ? parseFloat(getComputedStyle(targets[0]).scrollMarginTop) || 0 : 0;
-    return pad + margin + 1;
-  };
-  const update = () => {
-    const line = activationLine();
-    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-    let current = atBottom ? targets[targets.length - 1] : targets[0];
-    if (!atBottom) {
-      for (const el of targets) {
-        if (el.getBoundingClientRect().top <= line) current = el;
-      }
-    }
-    if (current) setActive(current.id);
-  };
-  const rail = document.querySelector<HTMLElement>(".rail");
-  const toggle = document.querySelector<HTMLButtonElement>("[data-rail-toggle]");
-  const setRail = (open: boolean) => {
-    rail?.toggleAttribute("data-open", open);
-    toggle?.setAttribute("aria-expanded", String(open));
-  };
-  toggle?.addEventListener("click", () => setRail(!rail?.hasAttribute("data-open")));
-  links.forEach((a) =>
-    a.addEventListener("click", () => {
-      setRail(false);
-      const id = a.getAttribute("href")?.slice(1);
-      if (id) setActive(id);
-    }),
-  );
-  const header = document.querySelector<HTMLElement>(".top");
-  const measure = () => document.documentElement.style.setProperty("--header-h", `${header?.offsetHeight ?? 54}px`);
-  measure();
-  window.addEventListener("resize", measure);
-  window.addEventListener("scroll", update, { passive: true });
-  window.addEventListener("scrollend", update);
-  window.addEventListener("hashchange", update);
-  update();
-</script>

@@ -2,7 +2,7 @@
 import { isCurrent, url } from "../lib/url";
 
 const home = isCurrent(Astro.url.pathname);
-const guide = isCurrent(Astro.url.pathname, "guide/");
+const docs = isCurrent(Astro.url.pathname, "guide/") || isCurrent(Astro.url.pathname, "reference/");
 const install = home ? "#install" : url("#install");
 ---
 
@@ -16,7 +16,7 @@ const install = home ? "#install" : url("#install");
       <div id="docsearch"></div>
       <nav class="nav" id="site-nav" aria-label="Primary">
         <a href={install}>Install</a>
-        <a href={url("guide/")} aria-current={guide ? "page" : undefined}>Docs</a>
+        <a href={url("guide/")} aria-current={docs ? "page" : undefined}>Docs</a>
         <a class="button button-small" href="https://github.com/dbrrt/zorm">GitHub</a>
       </nav>
 
