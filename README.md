@@ -18,20 +18,22 @@
 
 <p align="center">
 <a href="https://dbrrt.github.io/zorm/">Docs</a> ·
+<a href="#why">Why</a> ·
 <a href="#install">Install</a> ·
 <a href="#quick-start">Quick start</a> ·
 <a href="#usage">Usage</a> ·
 <a href="#build-from-source">Build from source</a> ·
-<a href="#benchmarks">Benchmarks</a>
+<a href="#benchmarks">Benchmarks</a> ·
+<a href="#license">License</a>
 </p>
 
-Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables. You run the statement. The caller names the dialect: SQLite and Cloudflare D1, PostgreSQL, MySQL, MariaDB, Oracle Database, ClickHouse, Db2, BigQuery, Azure Cosmos DB, or Azure Data Explorer.
+Declare your tables once in Zig. zorm checks each query and migration against that schema and returns SQL text and bound values. You run the statement, and you name the dialect: SQLite and Cloudflare D1, PostgreSQL, MySQL, MariaDB, Oracle Database, ClickHouse, Db2, BigQuery, Azure Cosmos DB, or Azure Data Explorer.
 
-The schema is the source of truth, and building the statement stays on the request path. A filtered select is **183 ns** in the [local comparison](#benchmarks). That figure is construction time, not query latency. A column, key, or foreign-key change comes back as a `-- WARNING` comment. The module compiles for the host and for freestanding wasm32.
+A filtered select takes **183 ns** to build in the [local comparison](#benchmarks). That figure is construction time, not query latency. A column, key, or foreign-key change comes back as a `-- WARNING` comment. The module compiles for the host and for freestanding wasm32.
 
 `build.zig.zon` is version `0.1.0`. `zig fetch --save` pins the commit it resolves.
 
-## Why zorm
+## Why
 
 - **One schema for the whole lifecycle.** Creates, selects, inserts, updates, deletes, joins, and migrations read the same tables and indexes.
 - **Failures happen in Zig.** A missing column, a join to a table outside the statement, or an empty `IN` list returns an error. No statement is produced.
@@ -94,35 +96,82 @@ pub fn main() !void {
 }
 ```
 
-`create` is `CREATE TABLE IF NOT EXISTS "users" (...)`. `rendered.sql` is the select text. `rendered.params` holds `"a@b.co"`. The address is not written into the statement. Pass `.postgres`, `.mysql`, `.mariadb`, `.oracle`, `.clickhouse`, `.db2`, `.bigquery`, `.cosmos`, or `.adx` instead of `.sqlite` to render for that engine.
+`create` is `CREATE TABLE IF NOT EXISTS "users" (...)`. `rendered.sql` is the select text, and `rendered.params` holds `"a@b.co"`, so the address stays out of the statement. Pass another `Dialect` to `createTable` and `toSql` to render for that engine.
 
 ```bash
 zig build demo
 ```
 
-`zig build demo` prints create text and migration text, applies it, then applies it again as a skip. It does not create a database file.
+`zig build demo` prints the create text and the migration text, applies it, then applies it again as a skip. It does not create a database file.
 
 ## Usage
 
 | Name | What it does |
 | --- | --- |
 | `table`, `Column` | Declare a table. Each field is a column |
+| `integer`, `real`, `text`, `blob`, `boolean` | Build a column. Chain `primaryKey`, `autoIncrement`, `notNull`, and `unique` |
 | `Dialect` | `.sqlite` (SQLite and D1), `.postgres`, `.mysql`, `.mariadb`, `.oracle`, `.clickhouse`, `.db2`, `.bigquery`, `.cosmos`, `.adx`. Every render takes one |
 | `createTable`, `createIndex` | Render a create statement. `if_not_exists` adds `IF NOT EXISTS` |
-| `primaryKey`, `createTableWithKey` | A primary key of two or more columns, beside the table |
+| `primaryKey`, `createTableWithKey` | A primary key of two or more columns, beside the table. `createTableWithKey` appends `PRIMARY KEY` in your order, quoted for the dialect |
 | `index` | An index beside the table, including a unique index |
-| `select`, `insert`, `update`, `delete` | Build one statement. `toSql(dialect)` returns text and bound values |
+| `select`, `insert`, `update`, `delete` | Build one statement. `toSql(dialect)` returns text and bound values, in placeholder order |
+| `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `isNull`, `isNotNull` | Compare a column with a bound value, or test it for null |
+| `and_`, `or_`, `not_`, `set` | Combine conditions, or assign a column on `update` |
+| `join`, `leftJoin` | Join another declared table on column equality. Chain each join before `deinit` |
 | `inList`, `notIn` | `IN` or `NOT IN` of bound values. An empty list fails the render |
-| `columnOf`, `bound`, `call`, `cmp` | A column, a bound value, or a nested function call |
+| `columnOf`, `bound`, `call`, `cmp`, `cmpNull` | A column, a bound value, a nested call, or a comparison |
+| `pickExpr`, `groupByExpr`, `orderByExpr` | Place a `call` in the select. The name is the dialect's function, such as `lower` or `tolower` |
 | `Snapshot`, `buildSnapshot`, `buildSnapshotWith` | Capture tables and indexes as JSON |
+| `snapshot.buildKeyed` | Store a composite key's column names on the snapshot |
 | `generateMigration` | Diff two snapshots into migration text |
-| `applyMigrations`, `Executor` | Run each tag once. The caller supplies the executor and the timestamp |
+| `applyMigrations`, `Executor` | Run each tag once. You supply the executor and the timestamp |
 
-`toSql` returns text and bound values, in placeholder order. A caller value passed to a function is one more placeholder. A select may `join` or `leftJoin` another declared table on column equality. Chain each join before `deinit`. Names are qualified only when a join is present. One-table statements stay unqualified. Cosmos DB qualifies every property as `table.column` and writes `FROM users AS users`. Azure Data Explorer renders KQL, and a join returns `error.StatementUnsupported`. A repeated table, or a column from a table outside the statement, fails before the program runs.
+Caller values are bound parameters. They are not interpolated into statement text.
 
-`pickExpr`, `groupByExpr`, and `orderByExpr` place a `call` in the statement. The name is the dialect's own function (`lower`, `tolower`). A name that is not an identifier returns `error.InvalidFunction`. Grouping on Azure Data Explorer returns `error.StatementUnsupported`.
+### Types
 
-`createTable` for a single-column primary key is unchanged. `createTableWithKey` appends `PRIMARY KEY` over those columns, in the caller's order, quoted for the dialect. A one-column list, or a column from another table, fails before the program runs. A composite key on a table that also uses `primaryKey()` or `autoIncrement()` returns `error.CompositeKeyConflict` and no statement.
+| Columns | Rendered as |
+| --- | --- |
+| Boolean | `INTEGER` on SQLite. `BOOLEAN` on PostgreSQL, MySQL, MariaDB, Oracle, and Db2. `Bool` on ClickHouse. `BOOL` on BigQuery. `bool` on Azure Cosmos DB and Azure Data Explorer |
+| Boolean `1` / `0` | `TRUE` / `FALSE` on PostgreSQL, MySQL, MariaDB, Oracle, Db2, and BigQuery. `true` / `false` on ClickHouse, Cosmos DB, and Azure Data Explorer |
+| Text | `TEXT`. Oracle uses `VARCHAR2(4000)`. ClickHouse uses `String`. Db2 uses `VARCHAR(1000)`. BigQuery uses `STRING`. Azure Cosmos DB and Azure Data Explorer use `string` |
+| Identifiers | Double quotes on SQLite, PostgreSQL, Oracle, and Db2. Backticks on MySQL, MariaDB, ClickHouse, and BigQuery. Bare names on Azure Cosmos DB and Azure Data Explorer |
+
+### Statements
+
+Azure Data Explorer renders KQL.
+
+| Statement | Behavior |
+| --- | --- |
+| `IN` / `NOT IN` | One placeholder per value. An empty list returns `error.EmptyInList` |
+| Function argument | A caller value passed to a function is one more placeholder |
+| Function name | A name that is not an identifier returns `error.InvalidFunction`. Grouping on Azure Data Explorer returns `error.StatementUnsupported` |
+| Qualifiers | Qualified only when a join is present. A one-table statement stays unqualified |
+| Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only |
+| Cosmos DB joins | Repeats each container as `name AS name`, qualifies every property as `table.column`, and writes `FROM users AS users` |
+| Azure Data Explorer joins | A join returns `error.StatementUnsupported` |
+| Join scope | A repeated table, or a column from a table outside the statement, fails before the program runs |
+| `RETURNING` | Emitted for SQLite, PostgreSQL, and MariaDB. MySQL, Oracle, ClickHouse, Db2, and BigQuery return `error.ReturningUnsupported` |
+| `DROP INDEX` | By name on SQLite, PostgreSQL, Oracle, and Db2. `DROP INDEX name ON table` on MySQL, MariaDB, ClickHouse, and BigQuery. Cosmos DB and Azure Data Explorer have no index statement |
+| Single-column primary key | A column flag. `createTable` text stays as the schema contract |
+| Composite key | Two or more columns of that table, rendered once after the column list |
+| Composite key conflict | A table that also uses `primaryKey()` or `autoIncrement()` returns `error.CompositeKeyConflict` and no statement |
+| Key columns | A one-column list, or a column from another table, fails before the program runs |
+| Column, key, or reference change | A `-- WARNING` comment. No `ALTER` of that change and no table rebuild |
+| Added column | `ADD COLUMN`, including its reference when it has one |
+| Changed index | Drop plus create |
+| Diff | Create, drop, add-column, and drop-column text |
+| Snapshot format | `1`. A missing key field means an empty composite key, and the snapshot still loads |
+| Apply | One execution per tag in `__zorm_migrations`, then skip |
+
+| Engine | Insert |
+| --- | --- |
+| Oracle | `RETURNING` needs `INTO` |
+| ClickHouse | `RETURNING` needs a subquery |
+| Db2 | New rows are read from `FINAL TABLE` |
+| Cosmos DB, Azure Data Explorer | No insert statement. `toSql` returns `error.StatementUnsupported` |
+
+Create text follows the engine.
 
 | Engine | Create |
 | --- | --- |
@@ -132,35 +181,7 @@ zig build demo
 | Cosmos DB | `error.SchemaUnsupported` |
 | Azure Data Explorer | `.create table name (col:type, ...)`. The index returns `error.SchemaUnsupported` |
 
-Pass a composite key to `zorm.snapshot.buildKeyed` to store its column names. Snapshot format stays `1`. A snapshot with no key field still loads. The diff emits create, drop, add-column, and drop-column text, and it rebuilds a changed index with drop plus create. An added column keeps its reference on the add. Apply records each tag in `__zorm_migrations` and skips a tag it has already recorded.
-
-Schema: [`specs/001-schema-ddl/contracts/schema.md`](specs/001-schema-ddl/contracts/schema.md). Queries: [`specs/002-query-builder/contracts/queries.md`](specs/002-query-builder/contracts/queries.md). Migrations: [`specs/003-snapshot-migrate/contracts/migrations.md`](specs/003-snapshot-migrate/contracts/migrations.md). Membership: [`specs/005-membership-filter/contracts/membership.md`](specs/005-membership-filter/contracts/membership.md). Joins: [`specs/006-table-joins/contracts/joins.md`](specs/006-table-joins/contracts/joins.md). Composite keys: [`specs/007-composite-key/contracts/composite-key.md`](specs/007-composite-key/contracts/composite-key.md). Reference diff: [`specs/008-reference-diff/contracts/reference-diff.md`](specs/008-reference-diff/contracts/reference-diff.md).
-
-### Rules
-
-Caller values are bound parameters. They are not interpolated into statement text.
-
-| Columns | Rendered as |
-| --- | --- |
-| Boolean | `INTEGER` on SQLite. `BOOLEAN` on PostgreSQL, MySQL, MariaDB, Oracle, and Db2. `Bool` on ClickHouse. `BOOL` on BigQuery. `bool` on Azure Cosmos DB and Azure Data Explorer |
-| Boolean `1` / `0` | `TRUE` / `FALSE` on PostgreSQL, MySQL, MariaDB, Oracle, Db2, and BigQuery. `true` / `false` on ClickHouse, Cosmos DB, and Azure Data Explorer |
-| Text | `TEXT`. Oracle uses `VARCHAR2(4000)`. ClickHouse uses `String`. Db2 uses `VARCHAR(1000)`. BigQuery uses `STRING`. Azure Cosmos DB and Azure Data Explorer use `string` |
-| Identifiers | Double quotes on SQLite, PostgreSQL, Oracle, and Db2. Backticks on MySQL, MariaDB, ClickHouse, and BigQuery. Bare names on Azure Cosmos DB and Azure Data Explorer |
-
-| Statement | Behavior |
-| --- | --- |
-| `IN` / `NOT IN` | One placeholder per value. An empty list returns `error.EmptyInList` |
-| `RETURNING` | Emitted for SQLite, PostgreSQL, and MariaDB. MySQL, Oracle, ClickHouse, Db2, and BigQuery return `error.ReturningUnsupported` |
-| `DROP INDEX` | By name on SQLite, PostgreSQL, Oracle, and Db2. `DROP INDEX name ON table` on MySQL, MariaDB, ClickHouse, and BigQuery. Cosmos DB and Azure Data Explorer have no index statement |
-| Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. Cosmos DB repeats each container as `name AS name`. Azure Data Explorer returns `error.StatementUnsupported` |
-| Single-column primary key | A column flag. `createTable` text stays as the schema contract |
-| Composite key | Two or more columns of that table, rendered once after the column list |
-| Column, key, or reference change | A `-- WARNING` comment. No `ALTER` of that change and no table rebuild |
-| Added column | `ADD COLUMN`, including its reference when it has one |
-| Snapshot format | `1`. A missing key field means an empty composite key |
-| Apply | One execution per tag, then skip |
-
-Oracle's `RETURNING` needs `INTO`. ClickHouse's needs a subquery. Db2 reads new rows from `FINAL TABLE`. Cosmos DB and Azure Data Explorer have no insert statement: `toSql` returns `error.StatementUnsupported`.
+### Limits
 
 | Engine | Row limit |
 | --- | --- |
@@ -170,9 +191,11 @@ Oracle's `RETURNING` needs `INTO`. ClickHouse's needs a subquery. Db2 reads new 
 | Cosmos DB | `OFFSET n LIMIT m`. A limit alone is `OFFSET 0 LIMIT n`. An offset without a limit returns `error.LimitRequired` |
 | Azure Data Explorer | `\| take n`. An offset is `\| serialize rn = row_number() \| where rn > n` |
 
+Schema: [`specs/001-schema-ddl/contracts/schema.md`](specs/001-schema-ddl/contracts/schema.md). Queries: [`specs/002-query-builder/contracts/queries.md`](specs/002-query-builder/contracts/queries.md). Migrations: [`specs/003-snapshot-migrate/contracts/migrations.md`](specs/003-snapshot-migrate/contracts/migrations.md). Membership: [`specs/005-membership-filter/contracts/membership.md`](specs/005-membership-filter/contracts/membership.md). Joins: [`specs/006-table-joins/contracts/joins.md`](specs/006-table-joins/contracts/joins.md). Composite keys: [`specs/007-composite-key/contracts/composite-key.md`](specs/007-composite-key/contracts/composite-key.md). Reference diff: [`specs/008-reference-diff/contracts/reference-diff.md`](specs/008-reference-diff/contracts/reference-diff.md).
+
 ## Build from source
 
-The checkout is a [moon](https://moonrepo.dev) workspace. The Zig package stays at the repository root so `zig fetch` resolves `build.zig.zon`. The site is `apps/site`. The comparison harness is the `bench` project. **Zig** 0.16.0 is the `minimum_zig_version` in `build.zig.zon`. moon 2.6.8, Zig, and Node are pinned in `.prototools`.
+The checkout is a [moon](https://moonrepo.dev) workspace with the package at the repository root so `zig fetch` resolves `build.zig.zon` (Zig 0.16.0 is `minimum_zig_version`), the site in `apps/site`, and the harness in `bench`, with moon 2.6.8, Zig, and Node pinned in `.prototools`.
 
 ```bash
 moon run zorm:test
@@ -180,11 +203,12 @@ moon run zorm:demo
 moon run zorm:check-wasm
 ```
 
-| Task | What it runs |
+| Task | Description |
 | --- | --- |
 | `moon run zorm:test` | `zig build test`. Host tests for schema, queries, snapshots, diff, and apply |
 | `moon run zorm:coverage` | `zig build coverage`. The same tests under kcov. Needs `kcov` on `PATH` |
 | `moon run zorm:demo` | `zig build demo`. Print create and migration text, apply it, then skip the same tags |
+| `moon run zorm:example` | `zig build example`. Run the notes app against a real SQLite database. Needs `libsqlite3-dev` |
 | `moon run zorm:check-wasm` | `zig build check-wasm`. Compile a freestanding wasm32 object that imports this module. It does not run the tests |
 | `moon run zorm:bench` | `zig build bench`. Time zorm statement construction. Always ReleaseFast |
 | `moon run bench:compare` | `./bench/run.sh`. Time the same four statements against the other frameworks in [`bench/README.md`](bench/README.md) |
