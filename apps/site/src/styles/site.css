@@ -1900,7 +1900,11 @@ html[data-nav-open] .burger .cross { display: inline; }
     top: var(--header-h, 3.4rem);
     z-index: 6;
     display: block;
-    margin: 0 -0.6rem;
+    width: 100vw;
+    max-width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    box-sizing: border-box;
     padding: 0;
     max-height: none;
     overflow: visible;
@@ -1946,12 +1950,14 @@ html[data-nav-open] .burger .cross { display: inline; }
     right: 0;
     max-height: min(65vh, 26rem);
     overflow-y: auto;
+    scrollbar-width: none;
     padding: 0.25rem 0 0.5rem;
     gap: 0;
     background: var(--paper);
     border-bottom: 1px solid var(--line-strong);
     box-shadow: 0 24px 40px -24px rgba(15, 23, 42, 0.35);
   }
+  .rail-list::-webkit-scrollbar { display: none; }
   .rail[data-open] .rail-list { display: flex; }
   .rail-label { margin: 0.85rem 1rem 0.15rem; }
   .rail-group { display: flex; flex-direction: column; flex: none; }
@@ -2141,9 +2147,10 @@ html[data-theme="dark"] .facts .fact-icon {
 /* Database tabs on the homepage sample */
 .proof > .db-tabs { grid-column: 1 / -1; }
 .db-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: repeat(5, max-content);
+  justify-content: space-between;
+  align-items: end;
   margin: 0;
   padding: 0.4rem 0.45rem 0;
   background: var(--surface-2);
@@ -2157,8 +2164,7 @@ html[data-theme="dark"] .facts .fact-icon {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  flex: 1 1 18%;
-  min-width: max-content;
+  flex: 0 0 auto;
   margin: 0;
   padding: 0.55rem 0.65rem 0.6rem;
   border: 1px solid transparent;
@@ -2206,4 +2212,14 @@ html[data-theme="dark"] .fact-logo[data-db="mariadb"] { color: #5ec4d4; }
   height: 2px;
   background: var(--panel);
 }
+.db-tab:nth-child(5n) { justify-self: end; }
 .db-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (max-width: 760px) {
+  .db-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .db-tab { flex: 1 1 18%; min-width: max-content; }
+  .db-tab:nth-child(5n) { justify-self: auto; }
+}

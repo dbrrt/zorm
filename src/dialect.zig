@@ -158,18 +158,18 @@ pub const Dialect = enum {
     pub fn writeIdent(self: Dialect, buf: *std.ArrayList(u8), alloc: std.mem.Allocator, name: []const u8) !void {
         // Cosmos double quotes are string literals. ADX quotes only special
         // names. zorm identifiers are plain, so both stay bare.
-        if (self == .cosmos or self == .adx) {
-            try buf.appendSlice(alloc, name);
-            return;
-        }
-        const mark: u8 = switch (self) {
+        const mark: ?u8 = switch (self) {
             .sqlite, .postgres, .oracle, .db2 => '"',
             .mysql, .mariadb, .clickhouse, .bigquery => '`',
-            .cosmos, .adx => unreachable,
+            .cosmos, .adx => null,
         };
-        try buf.append(alloc, mark);
-        try buf.appendSlice(alloc, name);
-        try buf.append(alloc, mark);
+        if (mark) |quote| {
+            try buf.append(alloc, quote);
+            try buf.appendSlice(alloc, name);
+            try buf.append(alloc, quote);
+        } else {
+            try buf.appendSlice(alloc, name);
+        }
     }
 
     /// Close a `CREATE TABLE`. ClickHouse adds `ENGINE = MergeTree()` and
@@ -354,6 +354,9 @@ test "clickhouse uses native types, backticks, and lowercase booleans" {
     defer buf.deinit(alloc);
     try Dialect.clickhouse.writeIdent(&buf, alloc, "users");
     try std.testing.expectEqualStrings("`users`", buf.items);
+    buf.clearRetainingCapacity();
+    try Dialect.clickhouse.writePlaceholder(&buf, alloc, 2);
+    try std.testing.expectEqualStrings("{p2}", buf.items);
     try std.testing.expectEqualStrings("true", Dialect.clickhouse.constant(true));
     try std.testing.expectEqualStrings("false", Dialect.clickhouse.constant(false));
     try std.testing.expectEqualStrings("true", Dialect.clickhouse.defaultLiteral(true, "1"));
@@ -441,4 +444,10 @@ test "adx uses bare names and KQL types" {
     buf.clearRetainingCapacity();
     try Dialect.adx.writeIdent(&buf, alloc, "users");
     try std.testing.expectEqualStrings("users", buf.items);
+    buf.clearRetainingCapacity();
+    try Dialect.adx.writeCreateTableEnd(&buf, alloc, &.{}, false);
+    try std.testing.expectEqualStrings(")", buf.items);
+    buf.clearRetainingCapacity();
+    try Dialect.adx.writeCreateTableEnd(&buf, alloc, &.{}, true);
+    try std.testing.expectEqualStrings(")\n", buf.items);
 }

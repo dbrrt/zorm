@@ -87,4 +87,5 @@ test {
     _ = snapshot;
     _ = diff;
     _ = migrate;
+    _ = @import("budget.zig");
 }

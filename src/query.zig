@@ -935,8 +935,10 @@ fn Select(comptime tables: anytype) type {
             // Limit and offset are integers, safe to inline as literals.
             try writeRowLimit(&buf, self.alloc, dialect, self.limit_val, self.offset_val);
 
+            const sql = try buf.toOwnedSlice(self.alloc);
+            errdefer self.alloc.free(sql);
             return .{
-                .sql = try buf.toOwnedSlice(self.alloc),
+                .sql = sql,
                 .params = try params.toOwnedSlice(self.alloc),
             };
         }
@@ -946,9 +948,6 @@ fn Select(comptime tables: anytype) type {
         fn toKql(self: *Self) !Rendered {
             if (self.joins.items.len != 0 or self.groups.items.len != 0 or self.havings.items.len != 0) {
                 return error.StatementUnsupported;
-            }
-            for (self.projections.items) |p| {
-                if (p == .aggregate) return error.StatementUnsupported;
             }
 
             var body: std.ArrayList(u8) = .empty;
@@ -985,7 +984,7 @@ fn Select(comptime tables: anytype) type {
                     if (i > 0) try body.appendSlice(self.alloc, ", ");
                     switch (p) {
                         .column => |c| try Dialect.adx.writeIdent(&body, self.alloc, c.name),
-                        .aggregate => unreachable,
+                        .aggregate => return error.StatementUnsupported,
                         .expr => |e| {
                             if (e.alias) |al| {
                                 try Dialect.adx.writeIdent(&body, self.alloc, al);
@@ -1010,8 +1009,10 @@ fn Select(comptime tables: anytype) type {
             try Dialect.adx.writeIdent(&buf, self.alloc, self.from);
             try buf.appendSlice(self.alloc, body.items);
 
+            const sql = try buf.toOwnedSlice(self.alloc);
+            errdefer self.alloc.free(sql);
             return .{
-                .sql = try buf.toOwnedSlice(self.alloc),
+                .sql = sql,
                 .params = try params.toOwnedSlice(self.alloc),
             };
         }
@@ -1050,8 +1051,7 @@ fn renderAdxCondition(
                 .lte => "<=",
                 .gt => ">",
                 .gte => ">=",
-                .like => "matches regex",
-                .is_null, .is_not_null => unreachable,
+                else => "matches regex",
             };
             try buf.print(alloc, " {s} ", .{op});
             try renderAdxExpr(buf, params, alloc, cmp_.right orelse return error.MissingValue);
@@ -1071,8 +1071,7 @@ fn renderAdxCondition(
                 .lte => "<=",
                 .gt => ">",
                 .gte => ">=",
-                .like => "matches regex",
-                .is_null, .is_not_null => unreachable,
+                else => "matches regex",
             };
             try buf.print(alloc, " {s} ", .{op});
             try params.append(alloc, p.value);
@@ -1289,8 +1288,10 @@ pub const InsertBuilder = struct {
             }
         }
 
+        const sql = try buf.toOwnedSlice(self.alloc);
+        errdefer self.alloc.free(sql);
         return .{
-            .sql = try buf.toOwnedSlice(self.alloc),
+            .sql = sql,
             .params = try params.toOwnedSlice(self.alloc),
         };
     }
@@ -1357,8 +1358,10 @@ pub const UpdateBuilder = struct {
 
         try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, false);
 
+        const sql = try buf.toOwnedSlice(self.alloc);
+        errdefer self.alloc.free(sql);
         return .{
-            .sql = try buf.toOwnedSlice(self.alloc),
+            .sql = sql,
             .params = try params.toOwnedSlice(self.alloc),
         };
     }
@@ -1406,8 +1409,10 @@ pub const DeleteBuilder = struct {
         try dialect.writeIdent(&buf, self.alloc, self.table_name);
         try renderClause(&buf, &params, self.alloc, dialect, "WHERE", self.preds.items, false);
 
+        const sql = try buf.toOwnedSlice(self.alloc);
+        errdefer self.alloc.free(sql);
         return .{
-            .sql = try buf.toOwnedSlice(self.alloc),
+            .sql = sql,
             .params = try params.toOwnedSlice(self.alloc),
         };
     }
@@ -2465,6 +2470,15 @@ test "cosmos qualifies properties, pairs offset with limit, and refuses DML" {
     defer ne_sql.deinit(alloc);
     try std.testing.expectEqualStrings("SELECT * FROM users AS users WHERE users.name != @p1", ne_sql.sql);
 
+    var joined = select(alloc, test_posts).join(test_users, &.{.{ test_users.id, test_posts.author_id }});
+    defer joined.deinit();
+    var joined_sql = try joined.toSql(.cosmos);
+    defer joined_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "SELECT * FROM posts AS posts INNER JOIN users AS users ON users.id = posts.author_id",
+        joined_sql.sql,
+    );
+
     var empty = select(alloc, test_users);
     defer empty.deinit();
     var re = try empty.where(or_(&.{})).toSql(.cosmos);
@@ -2525,4 +2539,179 @@ test "adx renders KQL with a parameter declaration" {
     defer ins.deinit();
     _ = ins.values(&.{set(test_users.email, .{ .text = "a@b.co" })});
     try std.testing.expectError(error.StatementUnsupported, ins.toSql(.adx));
+
+    var ordered = select(alloc, test_users);
+    defer ordered.deinit();
+    var ordered_sql = try ordered.pick(&.{test_users.email}).orderBy(test_users.email, true).toSql(.adx);
+    defer ordered_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("users | order by email desc | project email", ordered_sql.sql);
+
+    var absent = select(alloc, test_users);
+    defer absent.deinit();
+    var absent_sql = try absent.where(cmpNull(columnOf(test_users.email), false)).toSql(.adx);
+    defer absent_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("users | where isnull(email)", absent_sql.sql);
+
+    var present = select(alloc, test_users);
+    defer present.deinit();
+    var present_sql = try present.where(cmpNull(columnOf(test_users.name), true)).toSql(.adx);
+    defer present_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("users | where isnotnull(name)", present_sql.sql);
+
+    var negated = eq(test_users.email, .{ .text = "a@b.co" });
+    var inverted = select(alloc, test_users);
+    defer inverted.deinit();
+    var inverted_sql = try inverted.where(not_(&negated)).toSql(.adx);
+    defer inverted_sql.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "declare query_parameters(p1:string);\nusers | where not (email == p1)",
+        inverted_sql.sql,
+    );
+
+    var empty_and = select(alloc, test_users);
+    defer empty_and.deinit();
+    var and_sql = try empty_and.where(and_(&.{})).toSql(.adx);
+    defer and_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("users | where true", and_sql.sql);
+
+    var empty_or = select(alloc, test_users);
+    defer empty_or.deinit();
+    var or_sql = try empty_or.where(or_(&.{})).toSql(.adx);
+    defer or_sql.deinit(alloc);
+    try std.testing.expectEqualStrings("users | where false", or_sql.sql);
+
+    var empty_list = select(alloc, test_users);
+    defer empty_list.deinit();
+    try std.testing.expectError(error.EmptyInList, empty_list.where(inList(test_users.age, &.{})).toSql(.adx));
+
+    var counted = select(alloc, test_users);
+    defer counted.deinit();
+    try std.testing.expectError(error.StatementUnsupported, counted.count(null).toSql(.adx));
+}
+
+test "an expression or filter on a table outside the statement fails" {
+    const alloc = std.testing.allocator;
+    const other = columnOf(test_posts.id);
+
+    var projected = select(alloc, test_users);
+    defer projected.deinit();
+    try std.testing.expectError(error.ColumnNotInScope, projected.pickExpr(other, null).toSql(.sqlite));
+
+    var grouped = select(alloc, test_users);
+    defer grouped.deinit();
+    try std.testing.expectError(error.ColumnNotInScope, grouped.groupByExpr(other).toSql(.sqlite));
+
+    var ordered = select(alloc, test_users);
+    defer ordered.deinit();
+    try std.testing.expectError(error.ColumnNotInScope, ordered.orderByExpr(other, false).toSql(.sqlite));
+
+    var filtered = select(alloc, test_users);
+    defer filtered.deinit();
+    try std.testing.expectError(error.ColumnNotInScope, filtered.having(eq(test_posts.id, .{ .int = 1 })).toSql(.sqlite));
+}
+
+fn selectAlloc(alloc: std.mem.Allocator) !void {
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    const email = columnOf(test_users.email);
+    const nested = call("f", &.{ email, call("g", &.{email}) });
+    const ids = [_]Value{.{ .int = 1 }};
+    const ages = [_]Value{.{ .int = 2 }};
+    const names = [_]Value{.{ .int = 3 }};
+    const having_ages = [_]Value{.{ .int = 4 }};
+    const listed_ids = inList(test_users.id, &ids);
+    const listed_ages = inList(test_users.age, &ages);
+    const excluded = inList(test_users.name, &names);
+    _ = q.pick(&.{test_users.email})
+        .count(null)
+        .aggregate(.sum, test_users.age, "years")
+        .pickExpr(nested, "email")
+        .where(cmp(email, .eq, call("lower", &.{ email, call("trim", &.{email}) })))
+        .where(and_(&.{ listed_ids, listed_ages }))
+        .where(not_(&excluded))
+        .groupBy(test_users.email)
+        .groupByExpr(nested)
+        .having(inList(test_users.age, &having_ages))
+        .orderBy(test_users.email, false)
+        .orderByExpr(nested, true);
+    var sql = try q.toSql(.sqlite);
+    defer sql.deinit(alloc);
+}
+
+fn joinAlloc(alloc: std.mem.Allocator) !void {
+    var q = select(alloc, test_posts).join(test_users, &.{.{ test_users.id, test_posts.author_id }});
+    defer q.deinit();
+    var sql = try q.toSql(.sqlite);
+    defer sql.deinit(alloc);
+}
+
+fn insertAlloc(alloc: std.mem.Allocator) !void {
+    var q = insert(alloc, test_users);
+    defer q.deinit();
+    _ = q.values(&.{set(test_users.email, .{ .text = "a@b.co" })}).returning(&.{test_users.id});
+    var sql = try q.toSql(.sqlite);
+    defer sql.deinit(alloc);
+}
+
+fn updateAlloc(alloc: std.mem.Allocator) !void {
+    var q = update(alloc, test_users);
+    defer q.deinit();
+    const ids = [_]Value{.{ .int = 1 }};
+    _ = q.set(&.{set(test_users.name, .{ .text = "N" })}).where(inList(test_users.id, &ids));
+    var sql = try q.toSql(.sqlite);
+    defer sql.deinit(alloc);
+}
+
+fn deleteAlloc(alloc: std.mem.Allocator) !void {
+    var q = delete(alloc, test_users);
+    defer q.deinit();
+    const ids = [_]Value{.{ .int = 1 }};
+    _ = q.where(inList(test_users.id, &ids));
+    var sql = try q.toSql(.sqlite);
+    defer sql.deinit(alloc);
+}
+
+fn exprAlloc(alloc: std.mem.Allocator) !void {
+    const email = columnOf(test_users.email);
+    const nested = call("g", &.{email});
+    {
+        var q = select(alloc, test_users);
+        defer q.deinit();
+        _ = q.pickExpr(nested, null);
+        var sql = try q.toSql(.sqlite);
+        defer sql.deinit(alloc);
+    }
+    {
+        var q = select(alloc, test_users);
+        defer q.deinit();
+        _ = q.groupByExpr(nested);
+        var sql = try q.toSql(.sqlite);
+        defer sql.deinit(alloc);
+    }
+    {
+        var q = select(alloc, test_users);
+        defer q.deinit();
+        _ = q.orderByExpr(nested, false);
+        var sql = try q.toSql(.sqlite);
+        defer sql.deinit(alloc);
+    }
+}
+
+fn adxAlloc(alloc: std.mem.Allocator) !void {
+    var q = select(alloc, test_users);
+    defer q.deinit();
+    _ = q.where(eq(test_users.email, .{ .text = "a@b.co" })).orderBy(test_users.email, false).pick(&.{test_users.email});
+    var sql = try q.toSql(.adx);
+    defer sql.deinit(alloc);
+}
+
+test "an allocation failure is stored and every partial copy is freed" {
+    const untilSuccess = @import("budget.zig").untilSuccess;
+    try untilSuccess(selectAlloc);
+    try untilSuccess(exprAlloc);
+    try untilSuccess(joinAlloc);
+    try untilSuccess(insertAlloc);
+    try untilSuccess(updateAlloc);
+    try untilSuccess(deleteAlloc);
+    try untilSuccess(adxAlloc);
 }

@@ -245,3 +245,31 @@ test "composite key round-trips in column order" {
     try std.testing.expectEqualStrings("account_id", parsed.value.tables[0].primary_key[0]);
     try std.testing.expectEqualStrings("completion_key", parsed.value.tables[0].primary_key[1]);
 }
+
+test "a key for another table leaves this table unkeyed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const users = comptime schema.table("users", struct {
+        id: schema.Column = schema.integer(),
+        email: schema.Column = schema.text(),
+    });
+    const posts = comptime schema.table("posts", struct {
+        id: schema.Column = schema.integer(),
+        author_id: schema.Column = schema.integer(),
+    });
+    const posts_key = schema.primaryKey(posts, &.{ posts.id, posts.author_id });
+
+    const snap = try buildKeyed(a, .{ users, posts }, .{}, .{posts_key});
+    try std.testing.expectEqual(@as(usize, 0), snap.tables[0].primary_key.len);
+    try std.testing.expectEqualStrings("id", snap.tables[1].primary_key[0]);
+    try std.testing.expectEqualStrings("author_id", snap.tables[1].primary_key[1]);
+}
+
+test "a default frees its buffer when rendering runs out of memory" {
+    const Budget = @import("budget.zig").Budget;
+    var budget: Budget = .{ .parent = std.testing.allocator, .left = 0 };
+    const col = schema.integer().default(.{ .int = 1 });
+    try std.testing.expectError(error.OutOfMemory, columnSnap(budget.allocator(), col));
+}

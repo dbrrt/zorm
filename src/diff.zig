@@ -751,3 +751,175 @@ test "db2 migration uses BIGINT and drops an index by name" {
     defer alloc.free(dropped);
     try std.testing.expectEqualStrings("DROP INDEX \"by_email\";\n", dropped);
 }
+
+test "an index with different columns is rebuilt, and an unchanged index stays" {
+    const alloc = std.testing.allocator;
+    const tbl: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const same: IndexSnap = .{ .name = "by_name", .table = "users", .columns = &.{"name"}, .unique = false };
+    const short: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = false };
+    const long: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{ "email", "id" }, .unique = false };
+    const by_id: IndexSnap = .{ .name = "by_id", .table = "users", .columns = &.{"id"}, .unique = false };
+    const by_id_moved: IndexSnap = .{ .name = "by_id", .table = "users", .columns = &.{"email"}, .unique = false };
+
+    const old: Snapshot = .{ .tables = &.{tbl}, .indexes = &.{ same, short, by_id } };
+    const new: Snapshot = .{ .tables = &.{tbl}, .indexes = &.{ same, long, by_id_moved } };
+    const sql = try generate(alloc, old, new, .sqlite);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "DROP INDEX \"by_email\";\n" ++
+            "DROP INDEX \"by_id\";\n" ++
+            "CREATE INDEX \"by_email\" ON \"users\" (\"email\", \"id\");\n" ++
+            "CREATE INDEX \"by_id\" ON \"users\" (\"email\");\n",
+        sql,
+    );
+}
+
+test "a shorter composite key names the first column of the old list" {
+    const alloc = std.testing.allocator;
+    const columns = &.{ completion_account, completion_key_col, completion_at };
+    const old: Snapshot = .{ .tables = &.{.{
+        .name = "calendar_completions",
+        .columns = columns,
+        .primary_key = &.{ "account_id", "completion_key", "completed_at" },
+    }} };
+    const new: Snapshot = .{ .tables = &.{.{
+        .name = "calendar_completions",
+        .columns = columns,
+        .primary_key = &.{ "account_id", "completion_key" },
+    }} };
+
+    const sql = try generate(alloc, old, new, .sqlite);
+    defer alloc.free(sql);
+    try std.testing.expectEqualStrings(
+        "-- WARNING: column \"calendar_completions\".\"account_id\" changed; SQLite needs a table rebuild — review manually.\n",
+        sql,
+    );
+}
+
+test "clickhouse skips a table key when a column is already the key" {
+    const alloc = std.testing.allocator;
+    const marked: TableSnap = .{
+        .name = "users",
+        .columns = &.{ c_id, c_email },
+        .primary_key = &.{"id"},
+    };
+    const marked_sql = try generate(alloc, snapshot.empty, .{ .tables = &.{marked} }, .clickhouse);
+    defer alloc.free(marked_sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE `users` (\n" ++
+            "  `id` Int64 PRIMARY KEY,\n" ++
+            "  `email` String NOT NULL\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY `id`;\n",
+        marked_sql,
+    );
+
+    const email_only: ColumnSnap = .{
+        .name = "email",
+        .type = "TEXT",
+        .not_null = true,
+        .primary_key = false,
+        .auto_increment = false,
+        .unique = false,
+    };
+    const table_key: TableSnap = .{
+        .name = "users",
+        .columns = &.{email_only},
+        .primary_key = &.{"email"},
+    };
+    const table_sql = try generate(alloc, snapshot.empty, .{ .tables = &.{table_key} }, .clickhouse);
+    defer alloc.free(table_sql);
+    try std.testing.expectEqualStrings(
+        "CREATE TABLE `users` (\n" ++
+            "  `email` String NOT NULL,\n" ++
+            "  PRIMARY KEY (`email`)\n" ++
+            ")\n" ++
+            "ENGINE = MergeTree()\n" ++
+            "ORDER BY `email`;\n",
+        table_sql,
+    );
+}
+
+test "cosmos and adx migrations describe the DDL they cannot write" {
+    const alloc = std.testing.allocator;
+    const users: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email } };
+    const legacy: TableSnap = .{ .name = "legacy", .columns = &.{c_id} };
+    const with_name: TableSnap = .{ .name = "users", .columns = &.{ c_id, c_email, .{
+        .name = "name",
+        .type = "TEXT",
+        .not_null = false,
+        .primary_key = false,
+        .auto_increment = false,
+        .unique = false,
+    } } };
+    const ix: IndexSnap = .{ .name = "by_email", .table = "users", .columns = &.{"email"}, .unique = false };
+
+    const cosmos_create = try generate(alloc, snapshot.empty, .{ .tables = &.{users} }, .cosmos);
+    defer alloc.free(cosmos_create);
+    try std.testing.expectEqualStrings(
+        "-- Cosmos DB has no SQL DDL. Container \"users\" is not created here.\n",
+        cosmos_create,
+    );
+    const adx_create = try generate(alloc, snapshot.empty, .{ .tables = &.{users} }, .adx);
+    defer alloc.free(adx_create);
+    try std.testing.expectEqualStrings(".create table users (id:long, email:string)\n", adx_create);
+
+    const cosmos_drop = try generate(alloc, .{ .tables = &.{ legacy, users } }, .{ .tables = &.{users} }, .cosmos);
+    defer alloc.free(cosmos_drop);
+    try std.testing.expectEqualStrings(
+        "-- Cosmos DB has no SQL DDL. Container \"legacy\" is not dropped here.\n",
+        cosmos_drop,
+    );
+    const adx_drop = try generate(alloc, .{ .tables = &.{ legacy, users } }, .{ .tables = &.{users} }, .adx);
+    defer alloc.free(adx_drop);
+    try std.testing.expectEqualStrings(".drop table legacy\n", adx_drop);
+
+    const cosmos_add = try generate(alloc, .{ .tables = &.{users} }, .{ .tables = &.{with_name} }, .cosmos);
+    defer alloc.free(cosmos_add);
+    try std.testing.expectEqualStrings(
+        "-- Cosmos DB column \"users\".\"name\" is not added here — review manually.\n",
+        cosmos_add,
+    );
+    const adx_add = try generate(alloc, .{ .tables = &.{users} }, .{ .tables = &.{with_name} }, .adx);
+    defer alloc.free(adx_add);
+    try std.testing.expectEqualStrings(
+        "-- Azure Data Explorer column \"users\".\"name\" is not added here — review manually.\n",
+        adx_add,
+    );
+
+    const cosmos_column_drop = try generate(alloc, .{ .tables = &.{with_name} }, .{ .tables = &.{users} }, .cosmos);
+    defer alloc.free(cosmos_column_drop);
+    try std.testing.expectEqualStrings(
+        "-- Cosmos DB column \"users\".\"name\" is not dropped here — review manually.\n",
+        cosmos_column_drop,
+    );
+    const adx_column_drop = try generate(alloc, .{ .tables = &.{with_name} }, .{ .tables = &.{users} }, .adx);
+    defer alloc.free(adx_column_drop);
+    try std.testing.expectEqualStrings(
+        "-- Azure Data Explorer column \"users\".\"name\" is not dropped here — review manually.\n",
+        adx_column_drop,
+    );
+
+    const indexed: Snapshot = .{ .tables = &.{users}, .indexes = &.{ix} };
+    const cosmos_index = try generate(alloc, .{ .tables = &.{users} }, indexed, .cosmos);
+    defer alloc.free(cosmos_index);
+    try std.testing.expectEqualStrings("-- Cosmos DB has no CREATE INDEX.\n", cosmos_index);
+    const adx_index = try generate(alloc, .{ .tables = &.{users} }, indexed, .adx);
+    defer alloc.free(adx_index);
+    try std.testing.expectEqualStrings("-- Azure Data Explorer has no CREATE INDEX.\n", adx_index);
+
+    const cosmos_index_drop = try generate(alloc, indexed, .{ .tables = &.{users} }, .cosmos);
+    defer alloc.free(cosmos_index_drop);
+    try std.testing.expectEqualStrings("-- Cosmos DB has no DROP INDEX.\n", cosmos_index_drop);
+    const adx_index_drop = try generate(alloc, indexed, .{ .tables = &.{users} }, .adx);
+    defer alloc.free(adx_index_drop);
+    try std.testing.expectEqualStrings("-- Azure Data Explorer has no DROP INDEX.\n", adx_index_drop);
+}
+
+test "diff frees the statement buffer when allocation fails" {
+    const Budget = @import("budget.zig").Budget;
+    var budget: Budget = .{ .parent = std.testing.allocator, .left = 0 };
+    const created: TableSnap = .{ .name = "users", .columns = &.{c_id} };
+    try std.testing.expectError(error.OutOfMemory, generate(budget.allocator(), snapshot.empty, .{ .tables = &.{created} }, .sqlite));
+}

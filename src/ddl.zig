@@ -590,3 +590,18 @@ test "adx create table is a management command of name and type" {
     );
     try std.testing.expectError(error.SchemaUnsupported, createIndex(alloc, schema.index("items_by_email", items, &.{items.email}), .adx, true));
 }
+
+test "ddl frees the statement buffer when allocation fails" {
+    const Budget = @import("budget.zig").Budget;
+    var budget: Budget = .{ .parent = std.testing.allocator, .left = 0 };
+    const alloc = budget.allocator();
+    const key = schema.primaryKey(calendar_completions, &.{
+        calendar_completions.account_id,
+        calendar_completions.completion_key,
+    });
+    const idx = schema.index("by_account", calendar_completions, &.{calendar_completions.account_id});
+    try std.testing.expectError(error.OutOfMemory, createTable(alloc, calendar_completions, .sqlite, false));
+    try std.testing.expectError(error.OutOfMemory, createTable(alloc, calendar_completions, .adx, false));
+    try std.testing.expectError(error.OutOfMemory, createTableWithKey(alloc, calendar_completions, key, .sqlite, false));
+    try std.testing.expectError(error.OutOfMemory, createIndex(alloc, idx, .sqlite, false));
+}

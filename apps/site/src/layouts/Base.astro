@@ -116,12 +116,14 @@ const jsonLd = structuredData({
       const placeDbTabs = () => {
         const tabs = dbTabs();
         let maxTop = 0;
+        let lead = Infinity;
         tabs.forEach((tab) => {
           maxTop = Math.max(maxTop, tab.offsetTop);
+          lead = Math.min(lead, tab.offsetLeft);
         });
         tabs.forEach((tab) => {
           tab.toggleAttribute("data-dock", Math.abs(tab.offsetTop - maxTop) < 2);
-          tab.toggleAttribute("data-lead", tab.offsetLeft < 4);
+          tab.toggleAttribute("data-lead", tab.offsetLeft - lead < 2);
         });
       };
       const markDbTabs = (dialect: string, chosen?: HTMLButtonElement) => {
