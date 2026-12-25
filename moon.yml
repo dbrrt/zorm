@@ -74,3 +74,20 @@ tasks:
       cache: false
       runInCI: false
       outputStyle: stream
+
+  docs:
+    description: Preview docs/ on port 3000. Needs omint on PATH.
+    command: omint dev docs
+    preset: server
+    options:
+      runInCI: false
+
+  docs-check:
+    description: Check the pages and links of docs/. Needs omint on PATH.
+    script: omint validate docs && omint broken-links docs --check-anchors
+    inputs:
+      - docs/**/*
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream

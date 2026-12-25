@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - apps/site/**
+      - docs/**
       - examples/notes/**
       - .github/workflows/pages.yml
   workflow_dispatch:
@@ -25,11 +26,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build and upload
-        uses: withastro/action@v6
+      - uses: actions/setup-node@v6
         with:
-          path: apps/site
-          package-manager: npm
+          node-version: 24.19.0
+          cache: npm
+          cache-dependency-path: apps/site/package-lock.json
+
+      - name: Build the landing page
+        working-directory: apps/site
+        run: |
+          npm ci
+          npm run build
+
+      # After the landing page, because Astro empties dist.
+      - name: Build the docs
+        uses: dbrrt/openmint@v0.1.1
+        with:
+          directory: docs
+          checks: |
+            validate
+            broken-links --check-anchors
+          out: apps/site/dist/docs
+          base-path: /zorm/docs
+
+      # Pages reads 404.html only at the top of the site.
+      - run: cp apps/site/dist/docs/404.html apps/site/dist/404.html
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: apps/site/dist
 
   deploy:
     needs: build

@@ -1,0 +1,92 @@
+---
+title: Dialect
+description: Every function that renders SQL takes a dialect argument.
+icon: arrow-left-right
+---
+
+Pick your database in any set of tabs. The other tabs on this site follow.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Dialect argument
+    createTable(a, users, .sqlite, true)
+    query.toSql(.sqlite)
+    generateMigration(a, old, new, .sqlite)
+    applyMigrations(exec, .sqlite, ms, now)
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Dialect argument
+    createTable(a, users, .postgres, true)
+    query.toSql(.postgres)
+    generateMigration(a, old, new, .postgres)
+    applyMigrations(exec, .postgres, ms, now)
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Dialect argument
+    createTable(a, users, .mysql, true)
+    query.toSql(.mysql)
+    generateMigration(a, old, new, .mysql)
+    applyMigrations(exec, .mysql, ms, now)
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Dialect argument
+    createTable(a, users, .mariadb, true)
+    query.toSql(.mariadb)
+    generateMigration(a, old, new, .mariadb)
+    applyMigrations(exec, .mariadb, ms, now)
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Dialect argument
+    createTable(a, users, .oracle, true)
+    query.toSql(.oracle)
+    generateMigration(a, old, new, .oracle)
+    applyMigrations(exec, .oracle, ms, now)
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Dialect argument
+    createTable(a, users, .clickhouse, true)
+    query.toSql(.clickhouse)
+    generateMigration(a, old, new, .clickhouse)
+    applyMigrations(exec, .clickhouse, ms, now)
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Dialect argument
+    createTable(a, users, .db2, true)
+    query.toSql(.db2)
+    generateMigration(a, old, new, .db2)
+    applyMigrations(exec, .db2, ms, now)
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Dialect argument
+    createTable(a, users, .bigquery, true)
+    query.toSql(.bigquery)
+    generateMigration(a, old, new, .bigquery)
+    applyMigrations(exec, .bigquery, ms, now)
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Dialect argument
+    createTable(a, users, .cosmos, true)
+    query.toSql(.cosmos)
+    generateMigration(a, old, new, .cosmos)
+    applyMigrations(exec, .cosmos, ms, now)
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```zig Dialect argument
+    createTable(a, users, .adx, true)
+    query.toSql(.adx)
+    generateMigration(a, old, new, .adx)
+    applyMigrations(exec, .adx, ms, now)
+    ```
+  </Tab>
+</Tabs>
+
+[Dialects and targets](/reference/dialects) lists what each one renders.

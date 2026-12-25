@@ -1,0 +1,108 @@
+---
+title: Rules
+description: What zorm does with values, keys, joins, and schema changes.
+icon: list-checks
+---
+
+## In every dialect
+
+| Rule | Behavior |
+| --- | --- |
+| Composite key | Two or more columns of that table, after the column list. One column, a foreign table, or a mix with `primaryKey()` fails before a statement is returned. |
+| Column, key, or reference change | A `-- WARNING` comment. The library leaves the table in place. |
+| Apply | One execution per tag, then skip. Tags live in `__zorm_migrations`. |
+
+## By dialect
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `?`. |
+    | Boolean columns | Stored as `INTEGER`. |
+    | `IN` / `NOT IN` | One `?` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | An insert can list the columns it returns. |
+  </Tab>
+  <Tab title="PostgreSQL">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `$1`, `$2`, … |
+    | Boolean columns | Stored as `BOOLEAN`. |
+    | `IN` / `NOT IN` | One `$n` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | An insert can list the columns it returns. |
+  </Tab>
+  <Tab title="MySQL">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `?`. |
+    | Boolean columns | Stored as `BOOLEAN`. |
+    | `IN` / `NOT IN` | One `?` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | MySQL returns `error.ReturningUnsupported`. |
+  </Tab>
+  <Tab title="MariaDB">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `?`. |
+    | Boolean columns | Stored as `BOOLEAN`. |
+    | `IN` / `NOT IN` | One `?` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | An insert can list the columns it returns. |
+  </Tab>
+  <Tab title="Oracle">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `:1`, `:2`, … |
+    | Boolean columns | Stored as `BOOLEAN`. |
+    | `IN` / `NOT IN` | One `:n` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | Oracle returns `error.ReturningUnsupported`. The clause needs `INTO`. |
+  </Tab>
+  <Tab title="ClickHouse">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `{p1: Int64}`, `{p2: String}`, …. A null is `{pN: Nullable(String)}`. |
+    | Boolean columns | Stored as `Bool`. Defaults `1` and `0` render as `true` and `false`. |
+    | `IN` / `NOT IN` | One `{pN: Type}` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | ClickHouse returns `error.ReturningUnsupported`. The clause needs a subquery. |
+  </Tab>
+  <Tab title="Db2">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `?`. |
+    | Boolean columns | Stored as `BOOLEAN`. |
+    | `IN` / `NOT IN` | One `?` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | Db2 returns `error.ReturningUnsupported`. Inserted rows are read from `FINAL TABLE`. |
+  </Tab>
+  <Tab title="BigQuery">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `@p1`, `@p2`, … |
+    | Boolean columns | Stored as `BOOL`. Defaults `1` and `0` render as `TRUE` and `FALSE`. |
+    | `IN` / `NOT IN` | One `@pN` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN` on column equality. Select only. |
+    | `RETURNING` | BigQuery returns `error.ReturningUnsupported`. |
+  </Tab>
+  <Tab title="Cosmos">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | Bound parameters, written `@p1`, `@p2`, …. The name in the parameters array includes the `@`. |
+    | Boolean columns | A JSON `bool`. Defaults `1` and `0` render as `true` and `false`. `createTable` does not emit a column. |
+    | `IN` / `NOT IN` | One `@pN` per value. An empty list returns `error.EmptyInList`. |
+    | Joins | `INNER JOIN` and `LEFT JOIN`, with each container repeated as `name AS name`. |
+    | `RETURNING` | Insert, update, and delete return `error.StatementUnsupported`. |
+  </Tab>
+  <Tab title="ADX">
+    | Rule | Behavior |
+    | --- | --- |
+    | Caller values | A leading `declare query_parameters(p1:string);`. The query names `p1`. No declaration when the query has no parameters. |
+    | Boolean columns | A `bool` column, written `active:bool`. Defaults `1` and `0` render as `true` and `false`. |
+    | `IN` / `NOT IN` | One `pN` per value. An empty list returns `error.EmptyInList`. Azure Data Explorer writes `in` and `!in`. |
+    | Joins | `error.StatementUnsupported`. |
+    | `RETURNING` | Insert, update, and delete return `error.StatementUnsupported`. |
+  </Tab>
+</Tabs>

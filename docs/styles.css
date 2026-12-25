@@ -1,0 +1,4 @@
+/* Ten dialects do not fit on one row. Wrap them, so none is hidden behind a scroll. */
+[data-component-item="tabs-list"] {
+  flex-wrap: wrap;
+}

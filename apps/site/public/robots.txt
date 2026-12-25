@@ -2,3 +2,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://dbrrt.github.io/zorm/sitemap-index.xml
+Sitemap: https://dbrrt.github.io/zorm/docs/sitemap.xml

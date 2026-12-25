@@ -1,0 +1,32 @@
+---
+import { url } from "../lib/url";
+
+interface Props {
+  /** Docs page for an address without a known hash. */
+  to: string;
+  /** Old section id to its new docs page, with a hash when it is a section. */
+  sections: Record<string, string>;
+}
+
+const { to, sections } = Astro.props;
+const target = url(`docs/${to}`);
+const targets = Object.fromEntries(Object.entries(sections).map(([id, path]) => [id, url(`docs/${path}`)]));
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Moved — zorm</title>
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href={new URL(target, Astro.site).href} />
+    <script is:inline define:vars={{ target, targets }}>
+      const id = location.hash.slice(1);
+      location.replace(Object.hasOwn(targets, id) ? targets[id] : target);
+    </script>
+    <noscript><meta http-equiv="refresh" content={`0; url=${target}`} /></noscript>
+  </head>
+  <body>
+    <p>This page moved to <a href={target}>the docs</a>.</p>
+  </body>
+</html>

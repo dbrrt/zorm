@@ -1,0 +1,62 @@
+---
+title: Migration warnings
+description: What a -- WARNING comment means, and what to do about it.
+icon: triangle-alert
+---
+
+The diff adds a column, key or index when it can do so safely. A column change, a composite-key change or a foreign-key change cannot be done blindly, so the migration gets a `-- WARNING` comment in place of a statement. The library leaves the table as it is. It does not generate a table rebuild.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```sql SQL · SQLite
+    -- WARNING: column "users"."email" changed; SQLite needs a table rebuild — review manually.
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```sql SQL · PostgreSQL
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```sql SQL · MySQL
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```sql SQL · MariaDB
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```sql SQL · Oracle
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```sql SQL · ClickHouse
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```sql SQL · Db2
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```sql SQL · BigQuery
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```sql SQL · Azure Cosmos DB
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```sql KQL · Azure Data Explorer
+    -- WARNING: column "users"."email" changed; zorm does not alter existing columns — review manually.
+    ```
+  </Tab>
+</Tabs>
+
+Search each generated migration for `-- WARNING` before you apply it. Write the rebuild or the `ALTER TABLE` by hand, below the comment, then apply the tag as usual.

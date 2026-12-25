@@ -26,3 +26,15 @@ jobs:
           auto-install: true
 
       - run: moon ci
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dbrrt/openmint@v0.1.1
+        with:
+          directory: docs
+          checks: |
+            validate
+            broken-links --check-anchors

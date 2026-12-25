@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-<a href="https://dbrrt.github.io/zorm/">Docs</a> ·
+<a href="https://dbrrt.github.io/zorm/docs/">Docs</a> ·
 <a href="#install">Install</a> ·
 <a href="#features">Features</a> ·
 <a href="#quick-start">Quick start</a> ·
@@ -54,7 +54,7 @@ pub fn main() !void {
 
 ## Install
 
-Zig 0.16.0. The [install guide](https://dbrrt.github.io/zorm/guide/#install) uses this fetch.
+Zig 0.16.0. The [install guide](https://dbrrt.github.io/zorm/docs/guide/install/) uses this fetch.
 
 ```bash
 zig fetch --save git+https://github.com/dbrrt/zorm.git
@@ -79,7 +79,9 @@ A checkout can use `.zorm = .{ .path = "../zorm" }` instead of a fetch.
 
 ## Docs
 
-[https://dbrrt.github.io/zorm/](https://dbrrt.github.io/zorm/)
+[https://dbrrt.github.io/zorm/docs/](https://dbrrt.github.io/zorm/docs/)
+
+The pages are MDX files in `docs/`, built with [OpenMint](https://github.com/dbrrt/openmint).
 
 ## Quick start
 
@@ -104,8 +106,10 @@ Clone the repo. Tasks use Zig 0.16.0 and moon 2.6.8.
 | `moon run zorm:check-wasm` | Compile a freestanding wasm32 object that imports this module. It does not run the tests |
 | `moon run zorm:bench` | Time zorm statement construction. Always ReleaseFast |
 | `moon run bench:compare` | Time the same four statements against the other frameworks |
-| `moon run site:build` | Build the documentation site |
-| `moon run site:dev` | Start the documentation site |
+| `moon run zorm:docs` | Preview the docs. Needs [`omint`](https://github.com/dbrrt/openmint#quick-start) on `PATH` |
+| `moon run zorm:docs-check` | Check the pages and links of the docs. Needs `omint` |
+| `moon run site:build` | Build the landing page |
+| `moon run site:dev` | Start the landing page |
 
 ## Benchmarks
 

@@ -1,0 +1,49 @@
+---
+title: Introduction
+description: Type-safe SQL for Zig. One schema, and checked statements for ten dialects.
+icon: book-open
+---
+
+Declare your tables once in Zig. zorm renders each query and migration as SQL text and bound values, checked against those tables. You run them on your own connection.
+
+```zig Declare and render
+const users = zorm.table("users", struct {
+    id: Column = zorm.integer().primaryKey().autoIncrement(),
+    email: Column = zorm.text().notNull().unique(),
+});
+
+var query = zorm.select(allocator, users);
+defer query.deinit();
+var rendered = try query
+    .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+    .toSql(.sqlite);
+```
+
+```sql SQL · SQLite
+SELECT * FROM "users"
+WHERE "email" = ?
+```
+
+<Columns cols={2}>
+  <Card title="Install" icon="download" href="/guide/install">
+    Fetch the package and add it to build.zig.
+  </Card>
+  <Card title="Declare" icon="table" href="/guide/declare">
+    Tables, references, and indexes.
+  </Card>
+  <Card title="Query" icon="search" href="/guide/query">
+    Select, filter, and call functions.
+  </Card>
+  <Card title="Migrate" icon="refresh-cw" href="/guide/migrate">
+    Diff two snapshots and apply each tag once.
+  </Card>
+</Columns>
+
+## What zorm checks
+
+- Creates, selects, inserts, updates, deletes, joins, and migrations read the same tables.
+- A missing column, a join to a table outside the statement, or an empty `IN` list returns an error before any statement.
+- `toSql` returns the statement text and the bound values. You run them on your connection.
+- Diff two snapshots and apply each tag once. A later run skips a tag already applied.
+
+For a complete program on a real SQLite file, see the [notes example](https://github.com/dbrrt/zorm/tree/main/examples/notes).

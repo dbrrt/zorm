@@ -6,7 +6,7 @@ stack: frontend
 
 project:
   title: zorm site
-  description: Documentation site for zorm.
+  description: Landing page for zorm. The docs are in docs/.
 
 toolchains:
   default:

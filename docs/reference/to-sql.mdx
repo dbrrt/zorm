@@ -1,0 +1,221 @@
+---
+title: toSql
+description: What a builder returns, and how to run it.
+icon: code
+---
+
+A builder renders to a `Rendered` value with two fields: `sql`, the statement text, and `params`, the values bound to it, in order. zorm never opens a connection. You pass both to your own driver.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.sqlite);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM "users" WHERE "email" = ?
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.postgres);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM "users" WHERE "email" = $1
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.mysql);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM `users` WHERE `email` = ?
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.mariadb);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM `users` WHERE `email` = ?
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.oracle);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM "users" WHERE "email" = :1
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.clickhouse);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM `users` WHERE `email` = {p1: String}
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.db2);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM "users" WHERE "email" = ?
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.bigquery);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM `users` WHERE `email` = @p1
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.cosmos);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    SELECT * FROM users AS users WHERE users.email = @p1
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```zig Render and run
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.adx);
+    defer rendered.deinit(allocator);
+
+    // rendered.sql    declare query_parameters(p1:string); users | where email == p1
+    // rendered.params .{ .text = "a@b.co" }
+    try driver.run(rendered.sql, rendered.params);
+    ```
+  </Tab>
+</Tabs>
+
+`Rendered` owns both slices. Free them with `deinit` and the allocator you built the query with. `select`, `insert`, `update` and delete builders all end in `toSql`.
+
+## Migrations
+
+Migrations follow the same split. `generateMigration` returns text. `applyMigrations` sends it through an executor you supply, once per tag, and records each tag in `__zorm_migrations`.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .sqlite, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .postgres, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .mysql, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .mariadb, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .oracle, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .clickhouse, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .db2, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .bigquery, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .cosmos, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```zig Apply
+    const report = try zorm.applyMigrations(
+        executor, .adx, &migrations, now,
+    );
+    // report.applied, report.skipped
+    ```
+  </Tab>
+</Tabs>
+
+See [Rendered SQL](/guide/query#rendered-sql) and [Migrate](/guide/migrate) in the guide.

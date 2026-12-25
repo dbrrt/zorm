@@ -6,5 +6,6 @@ export default defineConfig({
   base: "/zorm",
   trailingSlash: "always",
   devToolbar: { enabled: false },
-  integrations: [sitemap()],
+  // guide/ and reference/ only redirect to docs/, which OpenMint builds with its own sitemap.
+  integrations: [sitemap({ filter: (page) => !/\/(guide|reference)\/$/.test(page) })],
 });

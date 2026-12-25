@@ -1,0 +1,84 @@
+---
+title: Parameters
+description: How caller values are bound.
+icon: shield-check
+---
+
+A caller value is never written into the statement text. It becomes a placeholder, and the value goes into `params`. A value can be `nul`, `int`, `real`, `text`, `blob` or `boolean`.
+
+`IN` and `NOT IN` take one placeholder per value. An empty list returns `error.EmptyInList` instead of invalid SQL.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    SQLite and D1 write `?` for every value.
+
+    ```sql SQL · SQLite
+    SELECT * FROM "users" WHERE "id" IN (?, ?, ?)
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    PostgreSQL writes `$1`, `$2`, … numbered in order.
+
+    ```sql SQL · PostgreSQL
+    SELECT * FROM "users" WHERE "id" IN ($1, $2, $3)
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    MySQL writes `?` for every value.
+
+    ```sql SQL · MySQL
+    SELECT * FROM `users` WHERE `id` IN (?, ?, ?)
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    MariaDB writes `?` for every value.
+
+    ```sql SQL · MariaDB
+    SELECT * FROM `users` WHERE `id` IN (?, ?, ?)
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    Oracle writes `:1`, `:2`, … numbered in order.
+
+    ```sql SQL · Oracle
+    SELECT * FROM "users" WHERE "id" IN (:1, :2, :3)
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ClickHouse writes `{p1: Int64}`, `{p2: String}`, … numbered in order, with the value's type after the colon. A null is `{pN: Nullable(String)}`.
+
+    ```sql SQL · ClickHouse
+    SELECT * FROM `users` WHERE `id` IN ({p1: Int64}, {p2: Int64}, {p3: Int64})
+    ```
+  </Tab>
+  <Tab title="Db2">
+    Db2 writes `?` for every value.
+
+    ```sql SQL · Db2
+    SELECT * FROM "users" WHERE "id" IN (?, ?, ?)
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    BigQuery writes `@p1`, `@p2`, … numbered in order.
+
+    ```sql SQL · BigQuery
+    SELECT * FROM `users` WHERE `id` IN (@p1, @p2, @p3)
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    Azure Cosmos DB writes `@p1`, `@p2`, … numbered in order. A property is `users.email`, and the container is `users AS users`.
+
+    ```sql SQL · Azure Cosmos DB
+    SELECT * FROM users AS users WHERE users.id IN (@p1, @p2, @p3)
+    ```
+  </Tab>
+  <Tab title="ADX">
+    Azure Data Explorer writes `declare query_parameters(p1:string);` and the query names `p1`. Equality is `==`. A query with no parameters is the table name alone.
+
+    ```sql KQL · Azure Data Explorer
+    declare query_parameters(p1:long, p2:long, p3:long);
+    users
+    | where id in (p1, p2, p3)
+    ```
+  </Tab>
+</Tabs>

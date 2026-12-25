@@ -1,0 +1,175 @@
+---
+title: Join
+description: Join declared tables on pairs of columns.
+icon: git-merge
+---
+
+`join` and `leftJoin` take column pairs. Select only.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.sqlite);
+    ```
+
+    ```sql SQL · SQLite
+    SELECT "posts"."title", "users"."email"
+    FROM "posts"
+    INNER JOIN "users"
+      ON "users"."id" = "posts"."author_id"
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.postgres);
+    ```
+
+    ```sql SQL · PostgreSQL
+    SELECT "posts"."title", "users"."email"
+    FROM "posts"
+    INNER JOIN "users"
+      ON "users"."id" = "posts"."author_id"
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.mysql);
+    ```
+
+    ```sql SQL · MySQL
+    SELECT `posts`.`title`, `users`.`email`
+    FROM `posts`
+    INNER JOIN `users`
+      ON `users`.`id` = `posts`.`author_id`
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.mariadb);
+    ```
+
+    ```sql SQL · MariaDB
+    SELECT `posts`.`title`, `users`.`email`
+    FROM `posts`
+    INNER JOIN `users`
+      ON `users`.`id` = `posts`.`author_id`
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.oracle);
+    ```
+
+    ```sql SQL · Oracle
+    SELECT "posts"."title", "users"."email"
+    FROM "posts"
+    INNER JOIN "users"
+      ON "users"."id" = "posts"."author_id"
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.clickhouse);
+    ```
+
+    ```sql SQL · ClickHouse
+    SELECT `posts`.`title`, `users`.`email`
+    FROM `posts`
+    INNER JOIN `users`
+      ON `users`.`id` = `posts`.`author_id`
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.db2);
+    ```
+
+    ```sql SQL · Db2
+    SELECT "posts"."title", "users"."email"
+    FROM "posts"
+    INNER JOIN "users"
+      ON "users"."id" = "posts"."author_id"
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.bigquery);
+    ```
+
+    ```sql SQL · BigQuery
+    SELECT `posts`.`title`, `users`.`email`
+    FROM `posts`
+    INNER JOIN `users`
+      ON `users`.`id` = `posts`.`author_id`
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.cosmos);
+    ```
+
+    ```sql SQL · Azure Cosmos DB
+    SELECT posts.title, users.email
+    FROM posts AS posts
+    INNER JOIN users AS users
+      ON users.id = posts.author_id
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```zig Join
+    var query = zorm.select(allocator, posts)
+        .join(users, &.{.{ users.id, posts.author_id }});
+    defer query.deinit();
+    var rendered = try query
+        .pick(&.{ posts.title, users.email })
+        .toSql(.adx);
+    ```
+
+    `join` returns `error.StatementUnsupported`. This statement does not write an Azure Data Explorer join.
+  </Tab>
+</Tabs>

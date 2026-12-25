@@ -1,0 +1,31 @@
+---
+title: Install
+description: Add zorm to a Zig project.
+icon: download
+---
+
+zorm needs Zig 0.16.0.
+
+## Fetch the package
+
+```bash
+zig fetch --save git+https://github.com/dbrrt/zorm.git
+```
+
+## Add it to build.zig
+
+```zig build.zig
+const zorm_dep = b.dependency("zorm", .{
+    .target = target,
+    .optimize = optimize,
+});
+exe.root_module.addImport("zorm", zorm_dep.module("zorm"));
+```
+
+## Use a local path
+
+A checkout can replace the fetch.
+
+```zig build.zig.zon
+.zorm = .{ .path = "../zorm" },
+```

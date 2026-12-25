@@ -1,0 +1,264 @@
+---
+title: Migrate
+description: Diff snapshots into migrations, and apply each tag once.
+icon: refresh-cw
+---
+
+Diff each pair of snapshots into one migration. `applyMigrations` runs the tags in order through your executor, once each, and skips any it has already run.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .sqlite,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .sqlite,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .sqlite, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .postgres,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .postgres,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .postgres, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .mysql,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .mysql,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .mysql, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .mariadb,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .mariadb,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .mariadb, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .oracle,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .oracle,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .oracle, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .clickhouse,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .clickhouse,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .clickhouse, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .db2,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .db2,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .db2, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .bigquery,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .bigquery,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .bigquery, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .cosmos,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .cosmos,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .cosmos, &migrations, now,
+    );
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```zig Snapshot and apply
+    const v1 = try zorm.buildSnapshotWith(
+        a, .{ users, posts }, .{posts_by_author},
+    );
+    const v2 = try zorm.buildSnapshotWith(
+        a, .{ users_v2, posts }, .{posts_by_author},
+    );
+
+    const init_sql = try zorm.generateMigration(
+        a, zorm.snapshot.empty, v1, .adx,
+    );
+    const age_sql = try zorm.generateMigration(
+        a, v1, v2, .adx,
+    );
+
+    const migrations = [_]zorm.Migration{
+        .{ .tag = "0001_init", .up_sql = init_sql },
+        .{ .tag = "0002_add_age", .up_sql = age_sql },
+    };
+    const report = try zorm.applyMigrations(
+        executor, .adx, &migrations, now,
+    );
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  A column, key, or reference change is not migrated for you. Search each migration for `-- WARNING` [before you apply it](/reference/warnings).
+</Warning>

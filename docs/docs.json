@@ -1,0 +1,55 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "zorm",
+  "description": "Type-safe SQL for Zig. One schema, and checked statements for ten dialects.",
+  "theme": "aspen",
+  "version": 2,
+  "colors": {
+    "primary": "#5468FF",
+    "light": "#8B97FF"
+  },
+  "icons": { "library": "lucide" },
+  "logo": "/mark.png",
+  "favicon": "/favicon.png",
+  "seo": {
+    "metatags": {
+      "canonical": "https://dbrrt.github.io/zorm/docs",
+      "og:image": "https://dbrrt.github.io/zorm/og.png"
+    }
+  },
+  "navbar": {
+    "links": [
+      { "label": "Home", "href": "https://dbrrt.github.io/zorm/" },
+      { "type": "github", "href": "https://github.com/dbrrt/zorm" }
+    ]
+  },
+  "footer": {
+    "socials": { "github": "https://github.com/dbrrt/zorm" }
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Guide",
+        "pages": [
+          "index",
+          "guide/dialect",
+          "guide/install",
+          "guide/declare",
+          "guide/query",
+          "guide/join",
+          "guide/migrate",
+          "guide/rules"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/to-sql",
+          "reference/parameters",
+          "reference/dialects",
+          "reference/warnings"
+        ]
+      }
+    ]
+  }
+}

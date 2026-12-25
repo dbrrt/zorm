@@ -1,0 +1,412 @@
+---
+title: Query
+description: Select, filter, and call functions with bound values.
+icon: search
+---
+
+`toSql` returns `sql` and `params`. The [reference](/reference/to-sql) covers both.
+
+## Select and filter
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.sqlite);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.postgres);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.mysql);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.mariadb);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.oracle);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.clickhouse);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.db2);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.bigquery);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.cosmos);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```zig Select
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    var rendered = try query
+        .where(zorm.eq(users.email, .{ .text = "a@b.co" }))
+        .toSql(.adx);
+    defer rendered.deinit(allocator);
+    ```
+  </Tab>
+</Tabs>
+
+## Rendered SQL
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```sql SQL · SQLite
+    SELECT * FROM "users" WHERE "email" = ?
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```sql SQL · PostgreSQL
+    SELECT * FROM "users" WHERE "email" = $1
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```sql SQL · MySQL
+    SELECT * FROM `users` WHERE `email` = ?
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```sql SQL · MariaDB
+    SELECT * FROM `users` WHERE `email` = ?
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```sql SQL · Oracle
+    SELECT * FROM "users" WHERE "email" = :1
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```sql SQL · ClickHouse
+    SELECT * FROM `users` WHERE `email` = {p1: String}
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```sql SQL · Db2
+    SELECT * FROM "users" WHERE "email" = ?
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```sql SQL · BigQuery
+    SELECT * FROM `users` WHERE `email` = @p1
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```sql SQL · Azure Cosmos DB
+    SELECT * FROM users AS users WHERE users.email = @p1
+    ```
+  </Tab>
+  <Tab title="ADX">
+    ```sql KQL · Azure Data Explorer
+    declare query_parameters(p1:string);
+    users
+    | where email == p1
+    ```
+  </Tab>
+</Tabs>
+
+## Functions
+
+`columnOf`, `bound`, and `call` build an expression. `cmp` compares two of them. `pickExpr`, `groupByExpr`, and `orderByExpr` place one in the statement.
+
+The name is the function your dialect already has. A caller value inside a call stays a placeholder. `toSql` is the prepared statement: the text and the values, in placeholder order.
+
+A name that is not an identifier returns `error.InvalidFunction`.
+
+<Tabs>
+  <Tab title="SQLite and D1">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.sqlite);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · SQLite
+    SELECT lower(trim("email")) AS "email"
+    FROM "users"
+    WHERE lower(trim("email")) = ?
+    GROUP BY lower(trim("email"))
+    ORDER BY length("name") DESC
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.postgres);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · PostgreSQL
+    SELECT lower(trim("email")) AS "email"
+    FROM "users"
+    WHERE lower(trim("email")) = $1
+    GROUP BY lower(trim("email"))
+    ORDER BY length("name") DESC
+    ```
+  </Tab>
+  <Tab title="MySQL">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.mysql);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · MySQL
+    SELECT lower(trim(`email`)) AS `email`
+    FROM `users`
+    WHERE lower(trim(`email`)) = ?
+    GROUP BY lower(trim(`email`))
+    ORDER BY length(`name`) DESC
+    ```
+  </Tab>
+  <Tab title="MariaDB">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.mariadb);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · MariaDB
+    SELECT lower(trim(`email`)) AS `email`
+    FROM `users`
+    WHERE lower(trim(`email`)) = ?
+    GROUP BY lower(trim(`email`))
+    ORDER BY length(`name`) DESC
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.oracle);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · Oracle
+    SELECT lower(trim("email")) AS "email"
+    FROM "users"
+    WHERE lower(trim("email")) = :1
+    GROUP BY lower(trim("email"))
+    ORDER BY length("name") DESC
+    ```
+  </Tab>
+  <Tab title="ClickHouse">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.clickhouse);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · ClickHouse
+    SELECT lower(trim(`email`)) AS `email`
+    FROM `users`
+    WHERE lower(trim(`email`)) = {p1: String}
+    GROUP BY lower(trim(`email`))
+    ORDER BY length(`name`) DESC
+    ```
+  </Tab>
+  <Tab title="Db2">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.db2);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · Db2
+    SELECT lower(trim("email")) AS "email"
+    FROM "users"
+    WHERE lower(trim("email")) = ?
+    GROUP BY lower(trim("email"))
+    ORDER BY length("name") DESC
+    ```
+  </Tab>
+  <Tab title="BigQuery">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.bigquery);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · BigQuery
+    SELECT lower(trim(`email`)) AS `email`
+    FROM `users`
+    WHERE lower(trim(`email`)) = @p1
+    GROUP BY lower(trim(`email`))
+    ORDER BY length(`name`) DESC
+    ```
+  </Tab>
+  <Tab title="Cosmos">
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.cosmos);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql SQL · Azure Cosmos DB
+    SELECT lower(trim(users.email)) AS email
+    FROM users AS users
+    WHERE lower(trim(users.email)) = @p1
+    GROUP BY lower(trim(users.email))
+    ORDER BY length(users.name) DESC
+    ```
+  </Tab>
+  <Tab title="ADX">
+    `groupBy` returns `error.StatementUnsupported`. The statement below is the same calls without grouping, and the names are KQL names.
+
+    ```zig Nested call
+    var query = zorm.select(allocator, users);
+    defer query.deinit();
+    const email = zorm.columnOf(users.email);
+    const lowered = zorm.call("lower", &.{ zorm.call("trim", &.{email}) });
+    var rendered = try query
+        .pickExpr(lowered, "email")
+        .where(zorm.cmp(lowered, .eq, zorm.bound(.{ .text = "a@b.co" })))
+        .groupByExpr(lowered)
+        .orderByExpr(zorm.call("length", &.{ zorm.columnOf(users.name) }), true)
+        .toSql(.adx);
+    defer rendered.deinit(allocator);
+    ```
+
+    ```sql KQL · Azure Data Explorer
+    declare query_parameters(p1:string);
+    users
+    | where tolower(email) == p1
+    | order by strlen(email) desc
+    | project email = tolower(email)
+    ```
+  </Tab>
+</Tabs>

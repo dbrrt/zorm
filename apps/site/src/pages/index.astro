@@ -109,11 +109,11 @@ const panes = [
 ];
 
 const calls = [
-  ["guide/#declare", "createTable"],
-  ["guide/#query", "select"],
-  ["guide/#join", "join"],
-  ["guide/#migrate", "generateMigration"],
-  ["guide/#migrate", "applyMigrations"],
+  ["docs/guide/declare/", "createTable"],
+  ["docs/guide/query/", "select"],
+  ["docs/guide/join/", "join"],
+  ["docs/guide/migrate/", "generateMigration"],
+  ["docs/guide/migrate/", "applyMigrations"],
 ] as const;
 
 const heroDialects = ["postgres", "sqlite", "mysql", "mariadb", "oracle", "clickhouse", "db2", "bigquery", "cosmos", "adx"] as const;
@@ -176,7 +176,7 @@ const textDialects = ["sqlite", "postgres", "mysql", "mariadb"] as const;
         <h1>Centralized, type-safe schema.<br class="h1-break"> <span class="grad">Run any DB dialect.</span></h1>
         <div class="actions">
           <a class="button" href="https://github.com/dbrrt/zorm">View on GitHub</a>
-          <a class="button button-quiet" href={url("guide/")}>Read the guide</a>
+          <a class="button button-quiet" href={url("docs/")}>Read the guide</a>
         </div>
       </div>
       <div class="proof-wrap">
@@ -355,21 +355,21 @@ const textDialects = ["sqlite", "postgres", "mysql", "mariadb"] as const;
       <h2>zorm writes the statement. You run it.</h2>
       <ul class="facts">
         <li>
-          <a class="fact-link" href={url("reference/#to-sql")}>
+          <a class="fact-link" href={url("docs/reference/to-sql/")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" /></svg></div>
           <strong class="mono">toSql</strong>
           <span>Returns the statement text and the bound values. The caller runs them.</span>
         </a>
         </li>
         <li>
-          <a class="fact-link" href={url("reference/#parameters")}>
+          <a class="fact-link" href={url("docs/reference/parameters/")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.4 3.1 8 8 9 4.9-1 8-4.6 8-9V6l-8-3z" /><path d="m9 12 2 2 4-4" /></svg></div>
           <strong>Parameters</strong>
           <span>A caller value stays a placeholder in the statement.</span>
         </a>
         </li>
         <li>
-          <a class="fact-link" href={url("reference/#dialects")}>
+          <a class="fact-link" href={url("docs/reference/dialects/")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="3" /><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg></div>
           <strong>Ten dialects</strong>
           <span class="fact-logos">
@@ -393,7 +393,7 @@ const textDialects = ["sqlite", "postgres", "mysql", "mariadb"] as const;
         </a>
         </li>
         <li>
-          <a class="fact-link" href={url("reference/#warnings")}>
+          <a class="fact-link" href={url("docs/reference/warnings/")}>
           <div class="fact-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></svg></div>
           <strong class="mono">-- WARNING</strong>
           <span>A column, key, or foreign-key change becomes this comment. The table stays in place.</span>
